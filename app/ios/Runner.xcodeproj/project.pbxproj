@@ -48,6 +48,8 @@
 		D5480000000000000000F107 /* IOSPhoneSelfRunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000F106 /* IOSPhoneSelfRunnerTests.swift */; };
 		D5480000000000000000E00A /* PhoneRunnerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000E009 /* PhoneRunnerUITests.swift */; };
 		D5480000000000000000E00C /* PhoneRunnerSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000E00B /* PhoneRunnerSupport.m */; };
+		D5A10000000000000000B001 /* InProcess.m in Sources */ = {isa = PBXBuildFile; fileRef = D5A10000000000000000A002 /* InProcess.m */; };
+		D5A10000000000000000B002 /* RecoveredNative.m in Sources */ = {isa = PBXBuildFile; fileRef = D5A10000000000000000A004 /* RecoveredNative.m */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		D5480000000000000000C0A4 /* SiriIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000C050 /* SiriIntents.swift */; };
 		D5480000000000000000B101 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000B002 /* ShareViewController.swift */; };
@@ -217,6 +219,11 @@
 		D5480000000000000000F106 /* IOSPhoneSelfRunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPhoneSelfRunnerTests.swift; sourceTree = "<group>"; };
 		D5480000000000000000E009 /* PhoneRunnerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRunnerUITests.swift; sourceTree = "<group>"; };
 		D5480000000000000000E00B /* PhoneRunnerSupport.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PhoneRunnerSupport.m; sourceTree = "<group>"; };
+		D5A10000000000000000A001 /* InProcess.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = InProcess.h; sourceTree = "<group>"; };
+		D5A10000000000000000A002 /* InProcess.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = InProcess.m; sourceTree = "<group>"; };
+		D5A10000000000000000A003 /* RecoveredNative.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RecoveredNative.h; sourceTree = "<group>"; };
+		D5A10000000000000000A004 /* RecoveredNative.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RecoveredNative.m; sourceTree = "<group>"; };
+		D5A10000000000000000A005 /* DuoDisplayMatch.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DuoDisplayMatch.h; sourceTree = "<group>"; };
 		D5480000000000000000E00D /* PhoneRunnerSupport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PhoneRunnerSupport.h; sourceTree = "<group>"; };
 		D5480000000000000000E00E /* PhoneRunner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "PhoneRunner-Bridging-Header.h"; sourceTree = "<group>"; };
 		D5480000000000000000E00F /* PhoneRunner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PhoneRunner.entitlements; sourceTree = "<group>"; };
@@ -489,6 +496,11 @@
 				D5480000000000000000B00E /* Runner.entitlements */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
+				D5A10000000000000000A001 /* InProcess.h */,
+				D5A10000000000000000A002 /* InProcess.m */,
+				D5A10000000000000000A003 /* RecoveredNative.h */,
+				D5A10000000000000000A004 /* RecoveredNative.m */,
+				D5A10000000000000000A005 /* DuoDisplayMatch.h */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -860,6 +872,8 @@
 				D5480000000000000000B005 /* ShareInbox.swift in Sources */,
 				D5480000000000000000B006 /* ShareChannel.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
+				D5A10000000000000000B001 /* InProcess.m in Sources */,
+				D5A10000000000000000B002 /* RecoveredNative.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
