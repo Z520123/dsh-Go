@@ -192,9 +192,29 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
         guard self.enabled, self.pairing.hasRecord, !self.legacyPresent else { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
         guard !IOSPhoneControl.shared.hasActivePhoneTask else { return self.answer(false, code: "ERR_PHONE_BUSY") }
         if mount {
-          let allowed = await self.ask(title: "准备本机开发者镜像？",
-            message: "需要时会下载约 17 MB 的固定校验镜像，并向 Apple 请求本机个性化，再挂载到这台手机。镜像来自 DeveloperDiskImage 镜像仓库；不会卸载或替换其他正在使用的镜像。",
-            choices: [("mount", "下载并挂载"), ("cancel", "取消")])
+          // 下载和挂载要的网络正好相反：下载走 GitHub，得能连上它；挂载连的是本机
+          // 10.7.0.1，要的是把那个地址绕回本机的隧道。两条一起开着常常谁都不通，所以
+          // 先把镜像单独下好，这一步完全不碰隧道；隧道只留给挂载。
+          let ddiVariant: IOSPhoneDDICache.Variant =
+            ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .cryptex : .personalized
+          if !self.cache.hasFiles(ddiVariant) {
+            let allowed = await self.ask(title: "下载本机开发者镜像？",
+              message: "约 16 MB，来自 DeveloperDiskImage 镜像仓库，逐个校验后存进本机。这一步只下载，不用连本机的隧道；下完再点一次这个按钮才会挂载。",
+              choices: [("download", "下载镜像"), ("cancel", "取消")])
+            guard allowed == "download", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+            do {
+              try await self.cache.prepare(ddiVariant) { [weak self] done, total in
+                guard let self, self.current(id) else { return }
+                self.progress = ["stage": "downloading", "completedBytes": done, "totalBytes": total]
+                self.emit()
+              }
+            } catch { return self.answer(false, code: self.safeCode(error)) }
+            guard self.current(id) else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+            return self.answer(true)
+          }
+          let allowed = await self.ask(title: "挂载本机开发者镜像？",
+            message: "镜像已经下载好了。这一步要连本机 10.7.0.1，请把绕回本机的那条隧道开着。会向 Apple 请求本机个性化，再挂载到这台手机；不会卸载或替换其他正在使用的镜像。",
+            choices: [("mount", "挂载"), ("cancel", "取消")])
           guard allowed == "mount", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
         }
         let live = { [weak self] in self?.current(id) == true && self?.enabled == true }
