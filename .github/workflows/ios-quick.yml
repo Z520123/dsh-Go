@@ -27,7 +27,7 @@ jobs:
           archive="flutter_macos_arm64_3.47.7-stable.zip"
           curl -fsSL -o "$RUNNER_TEMP/$archive" "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
           echo "dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
-          unzip -q "$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Resolve dependencies
         run: |
