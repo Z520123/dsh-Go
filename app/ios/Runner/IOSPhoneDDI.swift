@@ -88,6 +88,16 @@ final class IOSPhoneDDICache {
      "verifiedThisProcess": verified.map(\.rawValue).sorted()]
   }
 
+  /// Every pinned file of this variant is already on disk. Existence only: Rust
+  /// still verifies each byte before anything is mounted. Used to keep the
+  /// download, which needs GitHub, apart from the mount, which needs the tunnel.
+  func hasFiles(_ variant: Variant) -> Bool {
+    let directory = root.appendingPathComponent(variant.rawValue, isDirectory: true)
+    return Self.assets(variant).allSatisfy {
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent($0.filename).path)
+    }
+  }
+
   /// Internal FFI input. Rust independently opens anchored, no-follow FDs and
   /// verifies every byte; a previous Swift cache check grants no file authority.
   func nativeConfiguration() -> [String: Any] {
