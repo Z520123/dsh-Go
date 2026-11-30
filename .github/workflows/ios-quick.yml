@@ -14,6 +14,8 @@ jobs:
   build:
     runs-on: xcode-27
     timeout-minutes: 180
+    env:
+      DSH_IOS_ENGINE_WORK: ${{ github.workspace }}/../engine-work
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +37,10 @@ jobs:
           cd app
           flutter pub get --enforce-lockfile
           flutter gen-l10n
+      - name: Prepare the engine
+        run: |
+          bash tooling/ios/prepare-engine.sh
+          ls -la app/ios/Engine
       - name: Compile for a device, unsigned
         working-directory: app
         run: bash ../tooling/ios/build.sh --release --no-codesign
@@ -42,6 +48,7 @@ jobs:
         run: |
           app="app/build/ios/iphoneos/Runner.app"
           test -d "$app"
+          ls "$app/Frameworks" || true
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$RUNNER_TEMP/DSH-Go-unsigned.ipa")
