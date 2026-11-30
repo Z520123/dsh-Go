@@ -12,12 +12,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      FLUTTER_VERSION: 3.47.7
-      FLUTTER_SHA256: dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,9 +24,9 @@ jobs:
           xcodebuild -version
       - name: Install Flutter
         run: |
-          archive="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+          archive="flutter_macos_arm64_3.47.7-stable.zip"
           curl -fsSL -o "$RUNNER_TEMP/$archive" "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
-          echo "$FLUTTER_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          echo "dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
           unzip -q "$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Resolve dependencies
