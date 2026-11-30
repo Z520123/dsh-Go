@@ -75,8 +75,12 @@ final class IOSPhoneDDICache {
   static func source(_ variant: Variant, asset: Asset) -> URL {
     let directory = variant == .personalized ? "Xcode_iOS_DDI_Personalized" : "Xcode_iOS_DDI_Cryptex"
     // Exact commit and filenames; neither the model nor a channel argument can
-    // select a host, URL, archive entry, hash, or destination path.
-    return URL(string: "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/\(sourceCommit)/PersonalizedImages/\(directory)/\(asset.filename)")!
+    // select a host, URL, archive entry, hash, or destination path. The host is
+    // a fixed front for the same pinned commit: this download runs while the
+    // developer tunnel's VPN is already up, and raw.githubusercontent.com is
+    // unreachable from that state. Every byte is still checked against the
+    // pinned SHA-256 below, so a wrong body fails as ERR_PHONE_DDI_INTEGRITY.
+    return URL(string: "https://gh-proxy.com/https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/\(sourceCommit)/PersonalizedImages/\(directory)/\(asset.filename)")!
   }
 
   func status() -> [String: Any] {
