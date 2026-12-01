@@ -399,7 +399,7 @@ final class IOSPhoneRunner {
       let observed = await inProcess.observe(image: wantsImage)
       if let error = observed.error { return .failure(error) }
       lastRoute = .inprocess
-      var outcome = IOSPhoneOutcome(text: observed.text ?? "读屏没有返回内容。", isError: false)
+      var outcome = IOSPhoneOutcome.success(observed.text ?? "读屏没有返回内容。")
       if let shot = observed.image { outcome.image = shot }
       return outcome
 
