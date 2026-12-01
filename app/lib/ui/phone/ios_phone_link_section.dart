@@ -192,15 +192,23 @@ class PhoneLinkSection extends ConsumerWidget {
           ),
         ),
         if (status.enabled && paired)
+          // 下载和挂载要的网络相反：下载用 GitHub，挂载用把 10.7.0.1 绕回本机的隧道。
+          // 所以按钮跟着「镜像在不在本地」换，让人看得出现在是哪一步。
           ListPageRow(
             icon: AppIcons.download,
             title: l10n.iosPhoneLinkDdi,
-            subtitle: l10n.iosPhoneLinkDdiHint,
+            subtitle: mounted
+                ? l10n.iosPhoneLinkDdiHint
+                : status.ddiDownloaded
+                    ? l10n.iosPhoneLinkDdiDownloaded
+                    : l10n.iosPhoneLinkDdiHint,
             subtitleMaxLines: 4,
             trailing: mounted
                 ? DoneMark(label: l10n.iosPhoneLinkDdiMounted)
                 : FixButton(
-                    label: l10n.iosPhoneLinkDdiPrepare,
+                    label: status.ddiDownloaded
+                        ? l10n.iosPhoneLinkDdiMount
+                        : l10n.iosPhoneLinkDdiDownload,
                     onPressed: canCheck ? () => run(PhoneLinkStep.mount) : null,
                   ),
           ),
