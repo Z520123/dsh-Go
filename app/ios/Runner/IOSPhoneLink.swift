@@ -228,7 +228,12 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
               self.emit()
             }
             guard live() else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
-            checked = await self.core.prepare(ownerID: coreOwner, allowDDIMount: true, current: live)
+            // 这里是 Rust 说「镜像还缺」时的补救：刚把镜像下完。
+            // 下载要的是能连 GitHub，挂载要的是把 10.7.0.1 绕回本机的隧道，
+            // 两条一起开常常谁都不通，所以下完就停，让用户换好隧道再点一次。
+            self.core.stop(ownerID: coreOwner)
+            self.lastCheck = ["time": Date().timeIntervalSince1970, "connection": self.core.state]
+            return self.answer(false, code: "ERR_PHONE_DDI_DOWNLOADED_MOUNT_NEXT")
           } catch { self.core.stop(ownerID: coreOwner); return self.answer(false, code: self.safeCode(error)) }
         }
         guard live() else { self.core.stop(ownerID: coreOwner); return self.answer(false, code: "ERR_PHONE_CANCELLED") }
@@ -453,3 +458,4 @@ private final class IOSPhonePairingFileReader {
     return try result.get()
   }
 }
+
