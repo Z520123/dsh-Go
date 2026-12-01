@@ -274,114 +274,108 @@ private final class IOSPhoneDDIDirectory: @unchecked Sendable {
   func remove(_ temporary: String) { _ = unlinkat(descriptor, temporary, 0) }
 }
 
-/// URLSession owns the temporary public-asset file. No unbounded in-memory
-/// response and no redirects/cookies/credentials; progress is actual bytes.
-private final class IOSPhoneDDITransfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+/// 分段下载：gh-proxy 这条中转会随机把连接掐掉，整份一次下基本必断。
+/// 所以按 512 KB 一段请求，某一段断了只重下这一段；下齐以后仍然照目录的
+/// 校验流程验一遍字节，和原来的整份下载一样严。
+/// 不把整份响应留在内存里，每一段收到就直接写进临时文件。
+private final class IOSPhoneDDITransfer: @unchecked Sendable {
+  private static let segment: Int64 = 512 * 1024
+  private static let attempts = 8
   private let source: URL
   private let directory: IOSPhoneDDIDirectory
   private let temporary: String
   private let asset: IOSPhoneDDICache.Asset
   private let progress: @Sendable (Int64) -> Void
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<Void, Error>?
-  private var task: URLSessionDownloadTask?
-  private var cancelled = false
-  private var completed = false
-  private lazy var session: URLSession = {
+  private let session: URLSession
+
+  init(source: URL, directory: IOSPhoneDDIDirectory, temporary: String, asset: IOSPhoneDDICache.Asset,
+       progress: @escaping @Sendable (Int64) -> Void) {
+    self.source = source; self.directory = directory; self.temporary = temporary
+    self.asset = asset; self.progress = progress
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCredentialStorage = nil
     config.httpAdditionalHeaders = ["Accept-Encoding": "identity"]
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    config.timeoutIntervalForRequest = 60
-    config.timeoutIntervalForResource = 600
-    return URLSession(configuration: config, delegate: self, delegateQueue: nil)
-  }()
-
-  init(source: URL, directory: IOSPhoneDDIDirectory, temporary: String, asset: IOSPhoneDDICache.Asset,
-       progress: @escaping @Sendable (Int64) -> Void) {
-    self.source = source; self.directory = directory; self.temporary = temporary
-    self.asset = asset; self.progress = progress
-    super.init()
+    config.timeoutIntervalForRequest = 45
+    config.timeoutIntervalForResource = 900
+    session = URLSession(configuration: config)
   }
 
   func run() async throws {
-    try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { (value: CheckedContinuation<Void, Error>) in
-        lock.lock()
-        if cancelled {
-          lock.unlock(); value.resume(throwing: IOSPhoneDDIError.cancelled); return
-        }
-        continuation = value
-        let download = session.downloadTask(with: source)
-        task = download
-        lock.unlock()
-        download.resume()
-      }
-    } onCancel: { self.cancel() }
-  }
-
-  private func cancel() {
-    lock.lock(); cancelled = true; let active = task; lock.unlock()
-    active?.cancel()
-    finish(.failure(IOSPhoneDDIError.cancelled))
-  }
-
-  private func finish(_ result: Result<Void, Error>) {
-    lock.lock()
-    guard !completed, let callback = continuation else { lock.unlock(); return }
-    completed = true; continuation = nil; task = nil
-    lock.unlock()
-    session.invalidateAndCancel()
-    callback.resume(with: result)
-  }
-
-  func urlSession(_ session: URLSession, task: URLSessionTask,
-                  willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                  completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-
-  func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                  didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                  totalBytesExpectedToWrite: Int64) {
-    lock.lock(); let inactive = cancelled || completed; lock.unlock()
-    guard !inactive else { return }
-    guard totalBytesWritten <= asset.bytes,
-      totalBytesExpectedToWrite < 0 || totalBytesExpectedToWrite == asset.bytes else {
-      downloadTask.cancel(); finish(.failure(IOSPhoneDDIError.integrity)); return
-    }
-    progress(totalBytesWritten)
-  }
-
-  func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                  didFinishDownloadingTo location: URL) {
+    let partial = temporary + ".part"
+    defer { directory.remove(partial) }
+    let file = try directory.create(partial)
     do {
-      guard let response = downloadTask.response as? HTTPURLResponse, response.statusCode == 200,
-        response.url == source else { throw IOSPhoneDDIError.unavailable }
-      lock.lock(); let wasCancelled = cancelled || completed; lock.unlock()
-      guard !wasCancelled else { throw IOSPhoneDDIError.cancelled }
-      lock.lock()
-      if cancelled || completed { lock.unlock(); throw IOSPhoneDDIError.cancelled }
-      let output: Int32
-      do { output = try directory.create(temporary) }
-      catch { lock.unlock(); throw error }
-      lock.unlock()
-      defer { close(output) }
-      let input = open(location.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-      guard input >= 0 else { throw IOSPhoneDDIError.cache }
-      defer { close(input) }
-      _ = try IOSPhoneDDICache.verifyDescriptor(input, asset: asset, copyTo: output)
-      guard fsync(output) == 0 else { throw IOSPhoneDDIError.cache }
-      lock.lock(); let abandoned = cancelled || completed; lock.unlock()
-      if abandoned { directory.remove(temporary); throw IOSPhoneDDIError.cancelled }
-      finish(.success(()))
+      try await download(to: file)
     } catch {
-      directory.remove(temporary)
-      finish(.failure(error as? IOSPhoneDDIError ?? IOSPhoneDDIError.unavailable))
+      close(file)
+      throw error
+    }
+    close(file)
+
+    // 下齐了才校验并发布；任何一个字节不对都是 ERR_PHONE_DDI_INTEGRITY。
+    let input = open(partial, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    guard input >= 0 else { throw IOSPhoneDDIError.cache }
+    defer { close(input) }
+    directory.remove(temporary)
+    let output = try directory.create(temporary)
+    defer { close(output) }
+    _ = try IOSPhoneDDICache.verifyDescriptor(input, asset: asset, copyTo: output)
+    guard fsync(output) == 0 else { throw IOSPhoneDDIError.cache }
+  }
+
+  private func download(to file: Int32) async throws {
+    var offset: Int64 = 0
+    var failures = 0
+    while offset < asset.bytes {
+      try Task.checkCancellation()
+      let end = min(offset + Self.segment, asset.bytes)
+      var request = URLRequest(url: source)
+      request.setValue("bytes=\(offset)-\(end - 1)", forHTTPHeaderField: "Range")
+      do {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.url == source else {
+          throw IOSPhoneDDIError.unavailable
+        }
+        // 206 是这一段；200 说明中转把 Range 忽略了，只有从头开始时才能用。
+        let chunk: Data
+        if http.statusCode == 206 {
+          chunk = data
+        } else if http.statusCode == 200, offset == 0 {
+          chunk = data
+        } else {
+          throw IOSPhoneDDIError.unavailable
+        }
+        guard !chunk.isEmpty, offset + Int64(chunk.count) <= asset.bytes else {
+          throw IOSPhoneDDIError.integrity
+        }
+        try Self.append(chunk, to: file)
+        offset += Int64(chunk.count)
+        failures = 0
+        progress(offset)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        failures += 1
+        if failures > Self.attempts { throw error }
+        try await Task.sleep(nanoseconds: 400_000_000)
+      }
     }
   }
 
-  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    if error != nil { finish(.failure(IOSPhoneDDIError.unavailable)) }
+  private static func append(_ data: Data, to file: Int32) throws {
+    var written = 0
+    while written < data.count {
+      let result = data.withUnsafeBytes { buffer -> Int in
+        guard let base = buffer.baseAddress else { return -1 }
+        return Darwin.write(file, base.advanced(by: written), data.count - written)
+      }
+      if result > 0 { written += result; continue }
+      if result < 0, errno == EINTR { continue }
+      throw IOSPhoneDDIError.cache
+    }
   }
 }
+
