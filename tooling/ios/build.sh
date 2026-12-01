@@ -27,8 +27,10 @@ if ! bash "$ROOT/tooling/ios/build-phone-self-runner.sh"; then
 fi
 
 log="$(mktemp)"
-flutter build ios "$@" 2>&1 | tee "$log"
-status=${PIPESTATUS[0]}
+# Xcode 的编译错误平时被 flutter 吞掉：失败时它只给一句「需要 Development Team」，
+# 真正是哪一行超不过去全没了。所以跑的时候留详细日志，失败时把带文件名和行列号的行捞出来。
+flutter build ios "$@" --verbose >"$log" 2>&1
+status=$?
 if [ "$status" -ne 0 ]; then
   # Flutter prints Xcode's message with its file on the line after.
   awk '/\(Xcode\):|error:|Error:/ {
@@ -36,9 +38,12 @@ if [ "$status" -ne 0 ]; then
     if (getline following > 0) line = line " | " following
     print line
   }' "$log" | awk '!seen[$0]++' | cut -c1-600 | head -10 | sed -e 's/%/%25/g' -e 's/^/::error::/'
-  # 注解最多十条，阶段脚本的原话往往一条都抓不到；把日志尾巴也贴出来。
+  # 编译器自己的原话优先：带 .swift/.m/.cc/.dart 和行列号的那种。
+  grep -aE '\.(swift|m|mm|cc|cpp|h):[0-9]+:[0-9]+: |(^|[^a-z])(fatal )?error:' "$log" \
+    | awk '!seen[$0]++' | cut -c1-300 | head -10 | sed -e 's/%/%25/g' -e 's/^/::error::/'
   printf '\n::group::tail of the flutter log\n'
-  tail -n 120 "$log"
+  tail -n 40 "$log"
   printf '::endgroup::\n'
 fi
 exit "$status"
+
