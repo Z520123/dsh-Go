@@ -41,6 +41,7 @@ final class PhoneLinkStatus {
     this.lastCheckCode,
     this.ddiVerified = false,
     this.ddiDownloading = false,
+    this.ddiDownloaded = false,
     this.operationPending = false,
     this.downloaded = 0,
     this.downloadTotal = 0,
@@ -87,6 +88,8 @@ final class PhoneLinkStatus {
   /// A downloaded disk image passed its hash check in this run. Not that it is mounted.
   final bool ddiVerified;
   final bool ddiDownloading;
+  /// 镜像文件已经在本地：先下载、再挂载，两个动作靠它分开。
+  final bool ddiDownloaded;
 
   /// A setup step is under way: further taps wait, cancel stays.
   final bool operationPending;
@@ -135,6 +138,7 @@ final class PhoneLinkStatus {
       lastCheckCode: lastConnection['code'] as String?,
       ddiVerified: cache['verifiedThisProcess'] == true,
       ddiDownloading: cache['downloading'] == true,
+      ddiDownloaded: cache['imageDownloaded'] == true,
       operationPending: map['operationPending'] == true,
       downloaded: (progress['completedBytes'] as num?)?.toInt() ?? 0,
       downloadTotal: (progress['totalBytes'] as num?)?.toInt() ?? 0,
@@ -223,3 +227,4 @@ final class PhoneLinkChannel implements PhoneLinkApi {
   @override
   Future<PhoneLinkResult> discardSavedClipboard() => _call('discardSavedClipboard');
 }
+
