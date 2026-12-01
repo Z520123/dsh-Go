@@ -84,8 +84,11 @@ final class IOSPhoneDDICache {
   }
 
   func status() -> [String: Any] {
-    ["catalogId": Self.catalogID, "downloading": busy,
-     "verifiedThisProcess": verified.map(\.rawValue).sorted()]
+    // 哪个变体、文件在不在，界面上要靠它把「先下载」和「再挂载」分成两步说清楚。
+    let variant: Variant = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .cryptex : .personalized
+    return ["catalogId": Self.catalogID, "downloading": busy,
+            "verifiedThisProcess": verified.map(\.rawValue).sorted(),
+            "variant": variant.rawValue, "imageDownloaded": hasFiles(variant)]
   }
 
   /// Every pinned file of this variant is already on disk. Existence only: Rust
