@@ -44,6 +44,10 @@ fetch() { # url sha256 file
   fi
 }
 
+# 后面 Xcode 的 Embed DSH Engine 阶段要编 iSH 内核，那一步用 lld / meson / ninja，
+# 而 CI 机器上不保证有；先在这儿补齐，省得到编译阶段才报缺工具。
+bash "$ROOT/tooling/ios/ensure-build-tools.sh"
+
 mkdir -p "$WORK"
 # prepare-inputs.py compares paths lexically, so a ".." here would look inside the repository.
 WORK="$(cd "$WORK" && pwd -P)"
