@@ -3474,6 +3474,9 @@
   "iosPhoneLinkDdiHint": "Some features need it. About 17 MB from the third-party DeveloperDiskImage mirror (not Apple's download site), checked against fixed hashes, then personalized for this phone by Apple.",
   "iosPhoneLinkDdiPrepare": "Prepare",
   "iosPhoneLinkDdiMounted": "Mounted",
+  "iosPhoneLinkDdiDownload": "Download",
+  "iosPhoneLinkDdiMount": "Mount",
+  "iosPhoneLinkDdiDownloaded": "Image downloaded. Switch to the loopback tunnel, then tap Mount.",
   "iosPhoneLinkWorking": "Working…",
   "iosPhoneLinkDownloading": "Downloading {done} of {total}",
   "iosPhoneLinkClear": "Clear the pairing record",
@@ -9078,3 +9081,4 @@
   "workspaceRecoverySaveFailed": "The index mode could not be saved. No new start was requested. Check the local engine status and logs.",
   "workspaceRecoveryFailed": "The operation did not finish. Check the local engine status and logs. This page shows whether the index mode changed."
 }
+
