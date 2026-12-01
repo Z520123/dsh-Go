@@ -67,6 +67,9 @@
   "iosPhoneLinkDdiHint": "Some features need it. About 17 MB from the third-party DeveloperDiskImage mirror (not Apple's download site), checked against fixed hashes, then personalized for this phone by Apple.",
   "iosPhoneLinkDdiPrepare": "Prepare",
   "iosPhoneLinkDdiMounted": "Mounted",
+  "iosPhoneLinkDdiDownload": "Download",
+  "iosPhoneLinkDdiMount": "Mount",
+  "iosPhoneLinkDdiDownloaded": "Image downloaded. Switch to the loopback tunnel, then tap Mount.",
   "iosPhoneLinkWorking": "Working…",
   "iosPhoneLinkDownloading": "Downloading {done} of {total}",
   "iosPhoneLinkClear": "Clear the pairing record",
@@ -121,3 +124,4 @@
   "iosPetPipChoosePetHint": "Pick one in pet settings",
   "iosPetPipReopen": "Get picture-in-picture ready again"
 }
+
