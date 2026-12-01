@@ -21,7 +21,11 @@ final class IOSPhoneRunner {
   private let consent: IOSPhoneTaskConsent
   private let core = IOSPhoneCoreDevice.shared
   private let coreActions = IOSPhoneCoreActions()
-  private enum Route { case coredevice, xctest }
+  private enum Route { case coredevice, xctest, inprocess }
+  /// 交给进程内 XCTest 会话的动作：读屏、点按、输入、滚动、系统手势。
+  /// apps / open / collect 还留在原来的后端，它们在那边已经做完了。
+  private static let inProcessMethods: Set<IOSPhoneOperation.Method> =
+    [.screen, .tap, .tapXY, .type, .scroll, .key]
   private struct Owner: Equatable {
     let runID: String
     let sessionID: String
@@ -30,6 +34,7 @@ final class IOSPhoneRunner {
   private var taskOwner: Owner?
   private var lastRoute: Route?
   private var lastXCTestScreen: String?
+  private let inProcess = IOSPhoneInProcess.shared
   private var selfOwnerID = UUID().uuidString
   private var invocationID = UUID()
   private var lastEndpoint: Endpoint?
@@ -207,6 +212,12 @@ final class IOSPhoneRunner {
     }
     progress(.connecting)
 
+    // 开发者镜像挂上以后，优先用 App 自己进程里的 XCTest 会话：它不需要另外签名装 PhoneRunner，
+    // 读到的也是真的界面元素树而不是 OCR 猜出来的文字位置。授权已经在上面的 approve 里过了。
+    if !mustCore, inProcess.available, Self.inProcessMethods.contains(method) {
+      return await runInProcess(plan, ownerID: ownerID, consent: consent, current: live)
+    }
+
     if !chooseXCTest, link.enabled {
       // A new backend cannot race an owner whose teardown is still unknown.
       selfRunner.stop(ownerID: ownerID)
@@ -359,6 +370,90 @@ final class IOSPhoneRunner {
     }
   }
 
+  /// 用 App 自己进程里的 XCTest 会话执行一个动作。
+  ///
+  /// 它给的编号只对它的上一次读屏有效：CoreDevice 和 PhoneRunner 那两侧的编号在这里不认，
+  /// 反过来也一样。所以切过来、切回去都要重新 screen 一次。
+  private func runInProcess(_ plan: IOSPhoneOperation, ownerID: String,
+                            consent: IOSPhoneTaskConsent,
+                            current: @escaping () -> Bool) async -> IOSPhoneOutcome {
+    let link = IOSPhoneLink.shared
+    let live = { !Task.isCancelled && current() && consent.isGranted
+      && (link.enabled || link.xctestEnabled) }
+    guard live() else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+
+    switch await inProcess.prepare() {
+    case (true, _): break
+    case (false, let why): return .failure("进程内自动化会话没有开起来：" + why)
+    }
+    guard live() else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+
+    // 换了后端：别的路线攒下的编号不能再认。
+    if lastRoute != .inprocess { coreActions.invalidate(); lastXCTestScreen = nil }
+
+    // 除了读屏，别的动作都要建立在本次读屏给出的编号上。
+    let stale = "编号来自别的读屏路线或者已经过期；请先用 screen 重新读一次。"
+    switch plan.method {
+    case .screen:
+      let wantsImage = (plan.parameters["image"] as? Bool) ?? false
+      let observed = await inProcess.observe(image: wantsImage)
+      if let error = observed.error { return .failure(error) }
+      lastRoute = .inprocess
+      var outcome = IOSPhoneOutcome(text: observed.text ?? "读屏没有返回内容。", isError: false)
+      if let shot = observed.image { outcome.image = shot }
+      return outcome
+
+    case .tap:
+      guard lastRoute == .inprocess, inProcess.hasObservation else { return .failure(stale) }
+      let id = plan.parameters["id"] as! Int
+      let long = (plan.parameters["long"] as? Bool) ?? false
+      let result = await inProcess.tap(id: id, long: long)
+      guard live() else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      inProcess.invalidate()
+      return result.ok ? .success("已点击 \(id) 号元素。") : .failure(result.detail)
+
+    case .tapXY:
+      guard lastRoute == .inprocess, inProcess.hasObservation else { return .failure(stale) }
+      let x = Double(plan.parameters["x"] as! Int)
+      let y = Double(plan.parameters["y"] as! Int)
+      let result = await inProcess.tap(x: x, y: y)
+      guard live() else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      inProcess.invalidate()
+      return result.ok ? .success("已点按 (\(Int(x)),\(Int(y)))。") : .failure(result.detail)
+
+    case .type:
+      guard lastRoute == .inprocess, inProcess.hasObservation else { return .failure(stale) }
+      let id = plan.parameters["id"] as! Int
+      let text = plan.parameters["text"] as! String
+      let submit = (plan.parameters["submit"] as? Bool) ?? false
+      let result = await inProcess.type(id: id, text: text, submit: submit)
+      guard live() else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      inProcess.invalidate()
+      return result.ok
+        ? .success("已输入 \(text.count) 个字符" + (submit ? "并提交。" : "。"))
+        : .failure(result.detail)
+
+    case .scroll:
+      guard lastRoute == .inprocess, inProcess.hasObservation else { return .failure(stale) }
+      let direction = plan.parameters["direction"] as! String
+      let id = plan.parameters["id"] as? Int
+      let result = await inProcess.scroll(direction, id: id)
+      guard live() else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      inProcess.invalidate()
+      return result.ok ? .success("已向\(direction)滚动。") : .failure(result.detail)
+
+    case .key:
+      let name = plan.parameters["key"] as! String
+      let result = await inProcess.key(name)
+      guard live() else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      inProcess.invalidate()
+      return result.ok ? .success("已按下 \(name)。") : .failure(result.detail)
+
+    case .apps, .open, .collect:
+      return .failure("这个动作不在进程内会话的范围里，应该交给原来的后端；这次没有派发。")
+    }
+  }
+
   private func readEndpoint() -> Endpoint? {
     guard
       let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group),
@@ -478,3 +573,4 @@ final class IOSPhoneRunner {
     return .failure("用户没有在时间内回来。")
   }
 }
+
