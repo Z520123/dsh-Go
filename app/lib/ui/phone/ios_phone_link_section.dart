@@ -30,6 +30,8 @@ String phoneLinkFailureText(L10n l10n, String code) => switch (code) {
   'ERR_PHONE_TUNNEL' || 'ERR_PHONE_CORE_NOT_READY' || 'ERR_PHONE_PREPARATION_TIMEOUT' => l10n.iosPhoneLinkErrorTunnel,
   'ERR_PHONE_CORE_SERVICE_UNAVAILABLE' || 'ERR_PHONE_DDI_ALREADY_PRESENT' => l10n.iosPhoneLinkErrorServices,
   'ERR_PHONE_DDI_REQUIRED' || 'ERR_PHONE_DDI_CACHE_REQUIRED' => l10n.iosPhoneLinkErrorDdiNeeded,
+  // 镜像刚下好，挂载要另外换隧道，所以这一次到此为止。
+  'ERR_PHONE_DDI_DOWNLOADED_MOUNT_NEXT' => l10n.iosPhoneLinkErrorDdiNeeded,
   'ERR_PHONE_DDI_DOWNLOAD' || 'ERR_PHONE_DDI_CACHE' => l10n.iosPhoneLinkErrorDdiDownload,
   'ERR_PHONE_DDI_INTEGRITY' => l10n.iosPhoneLinkErrorDdiIntegrity,
   'ERR_PHONE_DDI_UNSUPPORTED_DEVICE' => l10n.iosPhoneLinkErrorDdiUnsupported,
@@ -283,3 +285,4 @@ class PhoneLinkExtrasSection extends ConsumerWidget {
     );
   }
 }
+
