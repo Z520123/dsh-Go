@@ -72,7 +72,7 @@ final class IOSPhoneDDICache {
     }
   }
 
-  static func source(_ variant: Variant, asset: Asset) -> URL {
+  static func source(_ variant: Variant, asset: Asset) -> [URL] {
     let directory = variant == .personalized ? "Xcode_iOS_DDI_Personalized" : "Xcode_iOS_DDI_Cryptex"
     // Exact commit and filenames; neither the model nor a channel argument can
     // select a host, URL, archive entry, hash, or destination path. The host is
@@ -80,7 +80,14 @@ final class IOSPhoneDDICache {
     // developer tunnel's VPN is already up, and raw.githubusercontent.com is
     // unreachable from that state. Every byte is still checked against the
     // pinned SHA-256 below, so a wrong body fails as ERR_PHONE_DDI_INTEGRITY.
-    return URL(string: "https://gh-proxy.com/https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/\(sourceCommit)/PersonalizedImages/\(directory)/\(asset.filename)")!
+    //
+    // 两个源轮流试：这条网络对长连接不客气，直连和这个中转都会随机把连接掐掉，
+    // 谁先答应就用谁。字节仍然逐个校验，换源不降低要求。
+    let path = "doronz88/DeveloperDiskImage/\(sourceCommit)/PersonalizedImages/\(directory)/\(asset.filename)"
+    return [
+      URL(string: "https://raw.githubusercontent.com/\(path)")!,
+      URL(string: "https://gh-proxy.com/https://raw.githubusercontent.com/\(path)")!,
+    ]
   }
 
   func status() -> [String: Any] {
@@ -137,7 +144,7 @@ final class IOSPhoneDDICache {
       let temporary = ".download-" + UUID().uuidString
       defer { directory.remove(temporary) }
       let before = completed
-      let transfer = IOSPhoneDDITransfer(source: Self.source(variant, asset: asset), directory: directory, temporary: temporary,
+      let transfer = IOSPhoneDDITransfer(sources: Self.source(variant, asset: asset), directory: directory, temporary: temporary,
         asset: asset, progress: { [weak self] received in
           Task { @MainActor in self?.report(before + received, total: total, id: preparation, sink: progress) }
         })
@@ -282,18 +289,19 @@ private final class IOSPhoneDDIDirectory: @unchecked Sendable {
 /// 校验流程验一遍字节，和原来的整份下载一样严。
 /// 不把整份响应留在内存里，每一段收到就直接写进临时文件。
 private final class IOSPhoneDDITransfer: @unchecked Sendable {
-  private static let segment: Int64 = 512 * 1024
-  private static let attempts = 8
-  private let source: URL
+  // 段小一点，断了损失就小；重试给够，因为这条网络一半的连接都撑不到收尾。
+  private static let segment: Int64 = 256 * 1024
+  private static let attempts = 24
+  private let sources: [URL]
   private let directory: IOSPhoneDDIDirectory
   private let temporary: String
   private let asset: IOSPhoneDDICache.Asset
   private let progress: @Sendable (Int64) -> Void
   private let session: URLSession
 
-  init(source: URL, directory: IOSPhoneDDIDirectory, temporary: String, asset: IOSPhoneDDICache.Asset,
+  init(sources: [URL], directory: IOSPhoneDDIDirectory, temporary: String, asset: IOSPhoneDDICache.Asset,
        progress: @escaping @Sendable (Int64) -> Void) {
-    self.source = source; self.directory = directory; self.temporary = temporary
+    self.sources = sources; self.directory = directory; self.temporary = temporary
     self.asset = asset; self.progress = progress
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
@@ -332,9 +340,11 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
   private func download(to file: Int32) async throws {
     var offset: Int64 = 0
     var failures = 0
+    var which = 0
     while offset < asset.bytes {
       try Task.checkCancellation()
       let end = min(offset + Self.segment, asset.bytes)
+      let source = sources[which % sources.count]
       var request = URLRequest(url: source)
       request.setValue("bytes=\(offset)-\(end - 1)", forHTTPHeaderField: "Range")
       do {
@@ -362,8 +372,9 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
         throw CancellationError()
       } catch {
         failures += 1
+        which += 1                     // 这一下没成，换另一个源试
         if failures > Self.attempts { throw error }
-        try await Task.sleep(nanoseconds: 400_000_000)
+        try await Task.sleep(nanoseconds: 300_000_000)
       }
     }
   }
