@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:clock/clock.dart';
 import 'package:dsh_app/feel/feel.dart';
@@ -74,6 +75,37 @@ void main() {
     expect(native, ['haptic question', 'play question']);
   });
 
+  test('a long press, a thud and a switch are heard too; a tick and a tap only felt', () async {
+    Feel.debugReset(native: true);
+    Feel.press();
+    Feel.thud();
+    Feel.toggle(true);
+    Feel.toggle(false);
+    Feel.tick();
+    Feel.tap();
+    Feel.prefs.value = const FeelPrefs(sounds: false);
+    Feel.press();
+    await pumpEventQueue();
+    expect(native, [
+      'haptic press',
+      'play press',
+      'haptic thud',
+      'play thud',
+      'haptic on',
+      'play switch_on',
+      'haptic off',
+      'play switch_off',
+      'haptic tick',
+      'haptic tap',
+      'haptic press',
+    ]);
+  });
+
+  test('every sound has its file, and every file is a sound', () {
+    final files = Directory('assets/sounds').listSync().map((f) => f.uri.pathSegments.last).toSet();
+    expect(files, {for (final cue in Cue.values) '${cue.file}.wav'});
+  });
+
   test('the launch: its haptic, and its sound unless that is turned off', () async {
     Feel.debugReset(native: true);
     await Feel.launch();
@@ -98,15 +130,78 @@ void main() {
     Feel.debugReset();
     Feel.debugTimedBeats = true;
     unawaited(Feel.launch());
-    await tester.pump(const Duration(milliseconds: 700));
-    // The landing at 620 ms; the swell before it is nothing Flutter's own can play.
-    expect(flutter, ['HapticFeedbackType.lightImpact']);
+    await tester.pump(const Duration(milliseconds: 2400));
+    // Into the water, out of it, the landing, the bead; the swells are nothing Flutter's own can play.
+    expect(flutter, [
+      'HapticFeedbackType.selectionClick',
+      'HapticFeedbackType.lightImpact',
+      'HapticFeedbackType.mediumImpact',
+      'HapticFeedbackType.selectionClick',
+    ]);
     flutter.clear();
     unawaited(Feel.launch());
     await tester.pump(const Duration(milliseconds: 100));
     Feel.hush(Cue.launch);
-    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 2400));
     expect(flutter, isEmpty);
+  });
+
+  group('HarmonyOS pending haptics', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      Feel.debugReset();
+      Feel.debugTimedBeats = true;
+      messenger.setMockMethodCallHandler(channel, null);
+      await Feel.load();
+    });
+
+    void hide() {
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    void resume() {
+      for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    for (final resumeEarly in [false, true]) {
+      testWidgets('a hidden launch leaves no pending beats (resume early: $resumeEarly)', (tester) async {
+        await Feel.launch();
+        await tester.pump(const Duration(milliseconds: 100));
+        hide();
+        if (resumeEarly) resume();
+        await tester.pump(const Duration(milliseconds: 2400));
+        if (!resumeEarly) resume();
+        expect(flutter, isEmpty);
+        Feel.tap();
+        await tester.pump();
+        expect(flutter, ['HapticFeedbackType.lightImpact']);
+      });
+    }
+
+    testWidgets('leaving after the first error beat cancels the rest', (tester) async {
+      Feel.haptic(Haptic.error);
+      await tester.pump(const Duration(milliseconds: 25));
+      expect(flutter, ['HapticFeedbackType.heavyImpact']);
+      hide();
+      await tester.pump(const Duration(milliseconds: 200));
+      resume();
+      expect(flutter, ['HapticFeedbackType.heavyImpact']);
+    });
+
+    testWidgets('turning haptics off and on retires the previous beats', (tester) async {
+      Feel.haptic(Haptic.error);
+      await tester.pump(const Duration(milliseconds: 25));
+      await Feel.set(Feel.prefs.value.copyWith(haptics: false));
+      await Feel.set(Feel.prefs.value.copyWith(haptics: true));
+      await tester.pump(const Duration(milliseconds: 200));
+      Feel.tick();
+      await tester.pump();
+      expect(flutter, ['HapticFeedbackType.heavyImpact', 'HapticFeedbackType.selectionClick']);
+    });
   });
 
   test('a launch sound not loaded in time is not played late', () async {

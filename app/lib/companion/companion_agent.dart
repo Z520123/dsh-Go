@@ -46,6 +46,7 @@ import 'companion_public_lookup.dart';
 import 'companion_recall_prefs.dart';
 import 'companion_reminder.dart';
 import 'companion_reply.dart';
+import 'companion_screen_pace.dart';
 import 'companion_resident_signals.dart';
 import 'companion_signals.dart';
 import 'companion_state.dart';
@@ -130,6 +131,7 @@ class CompanionAgent extends ChangeNotifier {
   void Function(String)? onScreenUserText;
   void Function(String requestId, int atMs, double? estimatedCny)? onScreenCost;
   void Function()? onScreenRouteChanged;
+  void Function()? onScreenCancelled;
 
   final http.Client Function() _client;
   final String Function() _apiKey;
@@ -532,6 +534,9 @@ class CompanionAgent extends ChangeNotifier {
       sessionId: run.source['session_id'] as String,
       characterId: run.source['character_id'] as String?,
       limit: CompanionLightHistory.window + run.savedRows,
+      // The same eight-line allowance as her recent screen speech. These
+      // asides must not evict an unanswered instruction or its conversation.
+      screenLimit: 8,
     );
     final oldLines = [
       for (final row in history)
@@ -539,7 +544,12 @@ class CompanionAgent extends ChangeNotifier {
           row['role'] == 'user' ? CompanionLine.user(row['text'] as String) : CompanionLine.her(row['text'] as String),
     ];
     List<Map<String, Object?>> messagesFrom(int skip) {
-      final lines = companionLightContext([...oldLines.skip(skip), CompanionLine.user(run.source['text'] as String)]);
+      final lines = companionLightContext(
+        [...oldLines.skip(skip), CompanionLine.user(run.source['text'] as String)],
+        // SQLite already bounded both histories. A shared 24-line cut here
+        // would let the screen lines displace the conversation again.
+        window: oldLines.length + 1,
+      );
       final messages = companionRequestMessages(
         [for (final line in lines) (role: line.role, text: line.text)],
         context: run.context,
@@ -749,6 +759,7 @@ class CompanionAgent extends ChangeNotifier {
   /// the original owner; neither a new turn nor a new window inherits it.
   void cancelScreenObservation() {
     _asideGeneration++;
+    onScreenCancelled?.call();
     _asideAbort?.abort();
     final aside = _asideRequest;
     if (aside != null) {

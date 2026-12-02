@@ -13515,7 +13515,7 @@ abstract class L10n {
   /// No description provided for @companionScreenHint.
   ///
   /// In zh, this message translates to:
-  /// **'陪你一起看屏幕，看到有意思的就说出来；屏幕内容不会存下来，她只记得自己刚说过的几句'**
+  /// **'陪你一起看屏幕，看到有意思的就说出来；截图和屏幕上的原文都不会存下来'**
   String get companionScreenHint;
 
   /// No description provided for @companionScreenNeedsAccess.
@@ -13553,6 +13553,24 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'看图使用的模型'**
   String get companionScreenVisionModel;
+
+  /// No description provided for @companionScreenMemory.
+  ///
+  /// In zh, this message translates to:
+  /// **'看屏时的事也记住'**
+  String get companionScreenMemory;
+
+  /// No description provided for @companionScreenMemoryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'一起看到的事、她说的话和你的回应，会记成你们的共同回忆和她的日记'**
+  String get companionScreenMemoryHint;
+
+  /// No description provided for @companionScreenMemoryNotSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个选择没能保存，重启后可能会恢复原样'**
+  String get companionScreenMemoryNotSaved;
 
   /// No description provided for @companionScreenVisionChoose.
   ///
@@ -18735,7 +18753,7 @@ abstract class L10n {
   /// No description provided for @feelSoundsHint.
   ///
   /// In zh, this message translates to:
-  /// **'发送、长回复完成、等你确认、提问、出错、语音开关和切换模式时的提示音；手机静音时不响'**
+  /// **'发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；手机静音时不响'**
   String get feelSoundsHint;
 
   /// No description provided for @feelLaunchSound.
@@ -21348,6 +21366,18 @@ abstract class L10n {
   /// **'黑色'**
   String get launchBackdropBlack;
 
+  /// No description provided for @launchSound.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放声音'**
+  String get launchSound;
+
+  /// No description provided for @launchSoundHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'视频自带的声音，手机静音或振动时不响'**
+  String get launchSoundHint;
+
   /// No description provided for @launchReplace.
   ///
   /// In zh, this message translates to:
@@ -21501,7 +21531,7 @@ abstract class L10n {
   /// No description provided for @searchKwLaunchScreen.
   ///
   /// In zh, this message translates to:
-  /// **'开屏,启动动画,闪屏,开机画面,欢迎画面'**
+  /// **'开屏,启动动画,闪屏,开机画面,欢迎画面,启动声音,开屏视频'**
   String get searchKwLaunchScreen;
 
   /// No description provided for @searchKwIconShortcut.
@@ -38988,6 +39018,24 @@ abstract class L10n {
   /// **'给 DSH Go 点个 star'**
   String get starSettingsTitle;
 
+  /// The one-month anniversary ask's title (shown once to everyone, the public beta's first month). The word joiner keeps the ~ with the word before it.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH Go 满月啦⁠~'**
+  String get starMonthTitle;
+
+  /// No description provided for @starMonthBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'公测一个月，DSH Go 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？'**
+  String get starMonthBody;
+
+  /// No description provided for @starMonthPlea.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经有 3.5 万多位朋友点亮了星星，就差你这一颗啦⁠~ 一起助力 AI 普惠的梦想！'**
+  String get starMonthPlea;
+
   /// No description provided for @hubStartPage.
   ///
   /// In zh, this message translates to:
@@ -52188,6 +52236,30 @@ abstract class L10n {
   /// **'减少动效时只显示第一帧'**
   String get wallpaperPlayHint;
 
+  /// No description provided for @wallpaperPlayVideo.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放视频'**
+  String get wallpaperPlayVideo;
+
+  /// No description provided for @wallpaperPlayVideoHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'减少动效或轻量模式时只显示第一帧'**
+  String get wallpaperPlayVideoHint;
+
+  /// No description provided for @wallpaperVolume.
+  ///
+  /// In zh, this message translates to:
+  /// **'视频声音'**
+  String get wallpaperVolume;
+
+  /// No description provided for @wallpaperReplaceMedia.
+  ///
+  /// In zh, this message translates to:
+  /// **'更换图片或视频'**
+  String get wallpaperReplaceMedia;
+
   /// No description provided for @wallpaperReplace.
   ///
   /// In zh, this message translates to:
@@ -52206,6 +52278,12 @@ abstract class L10n {
   /// **'用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。PNG、JPEG、WebP、GIF，15 MB 以内'**
   String get wallpaperFooter;
 
+  /// No description provided for @wallpaperFooterMedia.
+  ///
+  /// In zh, this message translates to:
+  /// **'用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。图片（PNG、JPEG、WebP、GIF）15 MB 以内，MP4 视频 30 MB 以内，循环播放，声音默认关闭'**
+  String get wallpaperFooterMedia;
+
   /// No description provided for @wallpaperChanged.
   ///
   /// In zh, this message translates to:
@@ -52218,11 +52296,23 @@ abstract class L10n {
   /// **'图片超过 15 MB'**
   String get wallpaperTooLarge;
 
+  /// No description provided for @wallpaperOverLimit.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件超过 30 MB'**
+  String get wallpaperOverLimit;
+
   /// No description provided for @wallpaperUnsupported.
   ///
   /// In zh, this message translates to:
-  /// **'支持 PNG、JPEG 和 WebP'**
+  /// **'支持 PNG、JPEG、WebP 和 GIF'**
   String get wallpaperUnsupported;
+
+  /// No description provided for @wallpaperUnsupportedMedia.
+  ///
+  /// In zh, this message translates to:
+  /// **'支持 PNG、JPEG、WebP、GIF 和 MP4'**
+  String get wallpaperUnsupportedMedia;
 
   /// No description provided for @wallpaperUnreadable.
   ///
@@ -52293,7 +52383,7 @@ abstract class L10n {
   /// No description provided for @searchKwWallpaper.
   ///
   /// In zh, this message translates to:
-  /// **'背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF'**
+  /// **'背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF,视频壁纸,MP4,壁纸声音'**
   String get searchKwWallpaper;
 
   /// No description provided for @webTitle.

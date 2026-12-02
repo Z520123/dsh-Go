@@ -7273,7 +7273,7 @@ class L10nZh extends L10n {
   String get companionScreen => '陪你看屏幕';
 
   @override
-  String get companionScreenHint => '陪你一起看屏幕，看到有意思的就说出来；屏幕内容不会存下来，她只记得自己刚说过的几句';
+  String get companionScreenHint => '陪你一起看屏幕，看到有意思的就说出来；截图和屏幕上的原文都不会存下来';
 
   @override
   String get companionScreenNeedsAccess => '要先打开手机操控的无障碍，或者允许她录屏';
@@ -7292,6 +7292,15 @@ class L10nZh extends L10n {
 
   @override
   String get companionScreenVisionModel => '看图使用的模型';
+
+  @override
+  String get companionScreenMemory => '看屏时的事也记住';
+
+  @override
+  String get companionScreenMemoryHint => '一起看到的事、她说的话和你的回应，会记成你们的共同回忆和她的日记';
+
+  @override
+  String get companionScreenMemoryNotSaved => '这个选择没能保存，重启后可能会恢复原样';
 
   @override
   String get companionScreenVisionChoose => '选择支持图片的模型';
@@ -10129,7 +10138,7 @@ class L10nZh extends L10n {
   String get feelSounds => '界面音效';
 
   @override
-  String get feelSoundsHint => '发送、长回复完成、等你确认、提问、出错、语音开关和切换模式时的提示音；手机静音时不响';
+  String get feelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；手机静音时不响';
 
   @override
   String get feelLaunchSound => '启动音';
@@ -11499,6 +11508,12 @@ class L10nZh extends L10n {
   String get launchBackdropBlack => '黑色';
 
   @override
+  String get launchSound => '播放声音';
+
+  @override
+  String get launchSoundHint => '视频自带的声音，手机静音或振动时不响';
+
+  @override
   String get launchReplace => '更换图片或视频';
 
   @override
@@ -11576,7 +11591,7 @@ class L10nZh extends L10n {
   String get iconShortcutFailed => '没能添加，稍后再试';
 
   @override
-  String get searchKwLaunchScreen => '开屏,启动动画,闪屏,开机画面,欢迎画面';
+  String get searchKwLaunchScreen => '开屏,启动动画,闪屏,开机画面,欢迎画面,启动声音,开屏视频';
 
   @override
   String get searchKwIconShortcut => '快捷方式,自定义图标,桌面图片,换图标';
@@ -21212,6 +21227,15 @@ class L10nZh extends L10n {
   String get starSettingsTitle => '给 DSH Go 点个 star';
 
   @override
+  String get starMonthTitle => 'DSH Go 满月啦⁠~';
+
+  @override
+  String get starMonthBody => '公测一个月，DSH Go 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？';
+
+  @override
+  String get starMonthPlea => '已经有 3.5 万多位朋友点亮了星星，就差你这一颗啦⁠~ 一起助力 AI 普惠的梦想！';
+
+  @override
   String get hubStartPage => '起始页';
 
   @override
@@ -28596,6 +28620,18 @@ class L10nZh extends L10n {
   String get wallpaperPlayHint => '减少动效时只显示第一帧';
 
   @override
+  String get wallpaperPlayVideo => '播放视频';
+
+  @override
+  String get wallpaperPlayVideoHint => '减少动效或轻量模式时只显示第一帧';
+
+  @override
+  String get wallpaperVolume => '视频声音';
+
+  @override
+  String get wallpaperReplaceMedia => '更换图片或视频';
+
+  @override
   String get wallpaperReplace => '更换图片';
 
   @override
@@ -28605,13 +28641,23 @@ class L10nZh extends L10n {
   String get wallpaperFooter => '用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。PNG、JPEG、WebP、GIF，15 MB 以内';
 
   @override
+  String get wallpaperFooterMedia =>
+      '用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。图片（PNG、JPEG、WebP、GIF）15 MB 以内，MP4 视频 30 MB 以内，循环播放，声音默认关闭';
+
+  @override
   String get wallpaperChanged => '壁纸已更换';
 
   @override
   String get wallpaperTooLarge => '图片超过 15 MB';
 
   @override
-  String get wallpaperUnsupported => '支持 PNG、JPEG 和 WebP';
+  String get wallpaperOverLimit => '文件超过 30 MB';
+
+  @override
+  String get wallpaperUnsupported => '支持 PNG、JPEG、WebP 和 GIF';
+
+  @override
+  String get wallpaperUnsupportedMedia => '支持 PNG、JPEG、WebP、GIF 和 MP4';
 
   @override
   String get wallpaperUnreadable => '无法读取这张图片';
@@ -28647,7 +28693,7 @@ class L10nZh extends L10n {
   String get wallpaperSampleTool => '查了 3 个天气来源';
 
   @override
-  String get searchKwWallpaper => '背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF';
+  String get searchKwWallpaper => '背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF,视频壁纸,MP4,壁纸声音';
 
   @override
   String get webTitle => 'DSH 网页版';

@@ -1,0 +1,77 @@
+package io.github.ccch1mneyyy.dsh_app.phone.runtime
+
+enum class PlanOutcome(val wire: String) {
+    DONE("done"), EXPECT_FAILED("expect_failed"), NOT_FOUND("not_found"), AMBIGUOUS("ambiguous"),
+    DENIED("denied"), SENSITIVE("sensitive"), STOPPED("stopped"), TIMEOUT("timeout"),
+}
+
+enum class WaitedFor(val wire: String) { EXPECT("expect"), STABLE("stable"), TIMEOUT("timeout"), NONE("none") }
+
+data class PlanCandidate(val id: Int, val text: String, val role: String, val region: String? = null) {
+    fun toJson(): Map<String, Any?> = linkedMapOf("id" to id, "text" to text, "role" to role, "region" to region)
+}
+
+data class PlanStepResult(
+    /** One-based plan position; skipped optional steps also have an entry. */
+    val step: Int,
+    val action: String,
+    val resolved: PlanSelector.Literal? = null,
+    /** The input parameter name, never the input text. */
+    val textParameter: String? = null,
+    val resolveMs: Long = 0,
+    val actMs: Long? = 0,
+    val waitMs: Long? = 0,
+    val waitedFor: WaitedFor = WaitedFor.NONE,
+    val skipped: Boolean = false,
+    /** Collection output only; ordinary action messages must not copy input text here. */
+    val output: String? = null,
+    /** False only for a dispatched call whose completion receipt was interrupted or lost. */
+    val completed: Boolean = true,
+    /** Native measurements only; null means that the driver cannot report this count. */
+    internal val waitEventCount: Long? = null,
+    internal val treeNodeVisits: Long? = null,
+    internal val packageAfter: String? = null,
+    internal val satisfiedExpect: PlanCondition? = null,
+    /** Existing secret/sensitive-word classification of the acknowledged dispatch target. */
+    internal val targetSensitive: Boolean? = null,
+    /** Name supplied by the actual input target; never the requested or entered text. */
+    internal val inputLabel: String? = null,
+) {
+    fun toJson(): Map<String, Any?> = linkedMapOf(
+        "step" to step, "do" to action, "resolved" to resolved?.toJson(),
+        "resolve_ms" to resolveMs, "act_ms" to actMs, "wait_ms" to waitMs, "waited_for" to waitedFor.wire,
+        "skipped" to skipped,
+    ).apply {
+        if (!completed) put("completed", false)
+        if (textParameter != null) put("text_parameter", textParameter)
+        if (output != null) put("output", output)
+    }
+}
+
+data class PhonePlanResult(
+    val outcome: PlanOutcome,
+    val stoppedAt: Int? = null,
+    val candidates: List<PlanCandidate> = emptyList(),
+    /** Same privacy-filtered screen text as the single-step tools. */
+    val screen: String? = null,
+    val steps: List<PlanStepResult> = emptyList(),
+    /** Existing action/refusal explanation; does not imply the action was retried. */
+    val message: String? = null,
+) {
+    fun toJson(): Map<String, Any?> = linkedMapOf(
+        "outcome" to outcome.wire, "stopped_at" to stoppedAt, "candidates" to candidates.map { it.toJson() },
+        "screen" to screen, "steps" to steps.map { it.toJson() },
+    ).apply { if (message != null) put("message", message) }
+}
+
+fun PlanSelector.toJson(): Map<String, Any?> = when (this) {
+    is PlanSelector.Id -> linkedMapOf("screen" to screen, "id" to id)
+    is PlanSelector.Literal -> linkedMapOf<String, Any?>().also { json ->
+        if (text != null) json["text"] = text
+        if (desc != null) json["desc"] = desc
+        if (viewId != null) json["view_id"] = viewId
+        if (role != null) json["role"] = role
+        if (within != null) json["in"] = within.toJson()
+        if (index != null) json["index"] = index
+    }
+}

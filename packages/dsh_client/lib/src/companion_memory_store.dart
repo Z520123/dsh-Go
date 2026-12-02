@@ -76,9 +76,14 @@ class _MemoryMergePlan {
 
 class CompanionMemoryStore {
   /// Takes ownership of [database]. Use one connection on the owning isolate.
-  CompanionMemoryStore(Database database, {required int Function() nowMilliseconds, String Function()? createId})
+  CompanionMemoryStore(Database database, {
+    required int Function() nowMilliseconds,
+    String Function()? createId,
+    bool screenMemoryEnabled = true,
+  })
     : _db = database,
       _now = nowMilliseconds,
+      _screenMemoryEnabled = screenMemoryEnabled,
       _createId = createId ?? uuidV4 {
     try {
       _db.execute('PRAGMA foreign_keys = ON');
@@ -331,6 +336,7 @@ class CompanionMemoryStore {
         );
         _db.execute("UPDATE memory_initiative_spends SET state='unknown' WHERE state='reserved'");
       });
+      if (!screenMemoryEnabled) _retireDisabledScreenMemory();
     } catch (_) {
       _db.close();
       rethrow;
@@ -340,6 +346,7 @@ class CompanionMemoryStore {
   final Database _db;
   final int Function() _now;
   final String Function() _createId;
+  bool _screenMemoryEnabled;
 
   _PendingRawErase? _pendingRawErase;
   PreparedStatement? _controlRevisionQuery;
@@ -358,6 +365,106 @@ class CompanionMemoryStore {
   }
 
   String get lightSessionId => archive['light_session_id'] as String;
+
+  bool get screenMemoryEnabled => _screenMemoryEnabled;
+
+  /// Applies to new screen memories, not already remembered shared moments.
+  /// Retire captured work before returning so an in-flight answer cannot save it.
+  void setScreenMemoryEnabled(bool enabled) {
+    if (screenMemoryEnabled == enabled) return;
+    if (!enabled) _retireDisabledScreenMemory();
+    _screenMemoryEnabled = enabled;
+  }
+
+  void _retireDisabledScreenMemory() {
+    _transaction(() {
+      final archiveId = archive['id'];
+      final claims = _db.select('''
+        SELECT p.* FROM memory_agent_maintenance_claims p
+        WHERE (p.state='claimed' OR p.kind='organize') AND EXISTS(
+          SELECT 1 FROM json_each(p.source_revisions) s JOIN memory_messages m ON m.id=s.key
+          WHERE m.role='assistant' AND substr(m.id,1,7)='screen:'
+        )
+      ''');
+      final continuing = <String, String?>{};
+      for (final claim in claims) {
+        // One open role at a time. Inspect its actual context before pending
+        // screen rows are marked disabled, including organize's shared scope.
+        for (final turn in _db.select('SELECT * FROM memory_agent_turns WHERE claim_id=? AND closed=0', [
+          claim['id'],
+        ])) {
+          final role = turn['character_id'] as String?;
+          if (!_agentMaintenanceSources(claim, role).any(isCompanionScreenMemorySource)) {
+            continuing[claim['id'] as String] = role;
+          }
+        }
+      }
+      _db.execute('''
+        UPDATE memory_events SET state='skipped',reason='screen_memory_disabled',batch_id=NULL
+        WHERE state='pending' AND message_id IN (
+          SELECT id FROM memory_messages WHERE role='assistant' AND substr(id,1,7)='screen:'
+        )
+      ''');
+      for (final claim in claims) {
+        if (claim['state'] != 'claimed') {
+          // An older parent may still carry the same unserved revision.
+          // Retire that captured work too, preserving completed role proofs.
+          _removeAgentScreenSources(claim, null);
+          continue;
+        }
+        if (continuing.containsKey(claim['id'])) {
+          _removeAgentScreenSources(claim, continuing[claim['id']]);
+          continue;
+        }
+        // Keep ordinary cancellation's consumption for the served scope.
+        // An unsent, unchanged role must remain available for later work.
+        for (final turn in _db.select('SELECT * FROM memory_agent_turns WHERE claim_id=? AND closed=0', [
+          claim['id'],
+        ])) {
+          if (_agentMaintenanceEffectPossible(turn)) {
+            if (claim['kind'] == 'extract') {
+              _skipIncompleteAgentSources(claim, turn['character_id'] as String?);
+            } else {
+              _markAgentOrganizeExamined(turn);
+            }
+          }
+        }
+        if (claim['kind'] == 'organize') {
+          // Re-read completion after consuming any actually dispatched scope.
+          // Retire unserved captures without erasing completed role proofs.
+          _removeAgentScreenSources(_agentClaim(claim['id'] as String), null);
+        }
+        _db.execute("UPDATE memory_agent_maintenance_claims SET state='interrupted' WHERE id=?", [claim['id']]);
+        _db.execute('UPDATE memory_agent_turns SET closed=1 WHERE claim_id=?', [claim['id']]);
+        if (claim['kind'] == 'extract') _dropBatch(claim['id'] as String);
+      }
+      // Keep exclusions on the exact event too: not_sent may legitimately
+      // retry the same day by selecting messages without any prior capture.
+      // Use the original snapshots after all served scopes have been recorded.
+      for (final claim in claims) {
+        if (claim['kind'] != 'organize' || claim['archive_id'] != archiveId) continue;
+        _db.execute(
+          '''
+          UPDATE memory_events SET reason='screen_memory_disabled'
+          WHERE seq IN (
+            SELECT e.seq FROM json_each(?) captured
+            JOIN memory_messages m ON m.id=captured.key AND m.source_rev=captured.value
+            JOIN memory_events e ON e.seq=m.event_seq AND e.message_id=m.id AND e.source_rev=m.source_rev
+            WHERE m.scope='real' AND m.role='assistant' AND substr(m.id,1,7)='screen:'
+              AND NOT EXISTS(
+                SELECT 1 FROM memory_agent_maintenance_claims p, json_each(p.completed_scopes) c,
+                  json_each(p.source_revisions) s
+                WHERE p.kind='organize' AND p.archive_id=? AND p.state!='not_sent'
+                  AND c.value=COALESCE(m.character_id,'') AND s.key=m.id AND s.value=m.source_rev
+              )
+          )
+        ''',
+          [claim['source_revisions'], archiveId],
+        );
+      }
+      _advanceCursor();
+    });
+  }
 
   /// A fresh model conversation; previous messages remain available to view.
   String startLightConversation() => _transaction(() {
@@ -733,14 +840,52 @@ class CompanionMemoryStore {
   List<MemoryRow> messages({String? sessionId, bool forModel = false, int? limit}) =>
       _readMemoryMessages(sessionId: sessionId, forModel: forModel, limit: limit);
 
+  /// Saved screen speech for the room log, including old phone conversations
+  /// bound to this host session. Only unbound speech uses the current phone and
+  /// room cutoff; display history is independent of the model-history cutoff.
+  List<MemoryRow> screenMessagesForLog({
+    required String hostSessionId,
+    required String phoneSessionId,
+    required String? characterId,
+    int phoneAfterSeq = 0,
+  }) {
+    final prefix = 'screen:$hostSessionId:';
+    final length = prefix.runes.length;
+    // The final colon separates the host session from the canonical line id.
+    // A prefix alone would also admit host:part into host. These comparisons
+    // are literal, including session names containing SQL wildcard characters.
+    final rows = _db.select('''
+      SELECT m.* FROM memory_messages m
+      WHERE m.role='assistant' AND m.character_id IS ? AND (
+        (?<>'' AND substr(m.id,1,?)=? AND length(m.id)>?
+          AND instr(substr(m.id,?),':')=0)
+        OR (m.session_id=? AND m.first_seq>? AND substr(m.id,1,8)='screen::'
+          AND length(m.id)>8 AND instr(substr(m.id,9),':')=0)
+      )
+      ORDER BY m.first_seq ASC
+    ''', [characterId, hostSessionId, length, prefix, length, length + 1, phoneSessionId, phoneAfterSeq]);
+    return [for (final row in rows) Map<String, Object?>.from(row)];
+  }
+
   /// Model history is scoped before LIMIT. A missing installed character does
   /// not turn legacy assistant speech into the new character's own history.
-  List<MemoryRow> modelMessages({String? sessionId, required String? characterId, int? limit}) => _readMemoryMessages(
+  /// [idPrefix]: only messages whose id starts with it, also before LIMIT.
+  /// With [screenLimit], spoken screen lines have their own allowance; [limit]
+  /// then counts ordinary conversation only. Both windows keep these same scopes.
+  List<MemoryRow> modelMessages({
+    String? sessionId,
+    required String? characterId,
+    int? limit,
+    String? idPrefix,
+    int? screenLimit,
+  }) => _readMemoryMessages(
     sessionId: sessionId,
     forModel: true,
     limit: limit,
     filterCharacter: true,
     characterId: characterId,
+    idPrefix: idPrefix,
+    screenLimit: screenLimit,
   );
 
   List<MemoryRow> _readMemoryMessages({
@@ -749,13 +894,20 @@ class CompanionMemoryStore {
     int? limit,
     bool filterCharacter = false,
     String? characterId,
+    String? idPrefix,
+    int? screenLimit,
   }) {
     if (limit != null && limit < 1) throw ArgumentError.value(limit, 'limit');
+    if (screenLimit != null && screenLimit < 1) throw ArgumentError.value(screenLimit, 'screenLimit');
     final where = <String>[];
     final values = <Object?>[];
     if (sessionId != null) {
       where.add('m.session_id=?');
       values.add(sessionId);
+    }
+    if (idPrefix != null) {
+      where.add('substr(m.id,1,?)=?');
+      values.addAll([idPrefix.length, idPrefix]);
     }
     if (filterCharacter) {
       _checkMemoryCharacter(characterId);
@@ -770,16 +922,24 @@ class CompanionMemoryStore {
       where.add("m.scope='real' AND m.first_seq>?");
       values.add(archive['history_after_seq']);
     }
-    final rows = _db.select(
-      '''
+    List<MemoryRow> read(int? count, {String? kind}) {
+      final selected = [...where, ?kind];
+      final rows = _db.select(
+        '''
       SELECT m.*, e.state AS extraction_state, e.reason AS extraction_reason, e.format_failures
       FROM memory_messages m JOIN memory_events e ON e.seq=m.event_seq
-      ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
-      ORDER BY m.first_seq ${limit == null ? 'ASC' : 'DESC LIMIT ?'}
+      ${selected.isEmpty ? '' : 'WHERE ${selected.join(' AND ')}'}
+      ORDER BY m.first_seq ${count == null ? 'ASC' : 'DESC LIMIT ?'}
     ''',
-      [...values, ?limit],
-    );
-    return [for (final row in limit == null ? rows : rows.reversed) Map<String, Object?>.from(row)];
+        [...values, ?count],
+      );
+      return [for (final row in count == null ? rows : rows.reversed) Map<String, Object?>.from(row)];
+    }
+
+    if (screenLimit == null) return read(limit);
+    const screen = "m.role='assistant' AND substr(m.id,1,7)='screen:'";
+    return [...read(limit, kind: 'NOT ($screen)'), ...read(screenLimit, kind: screen)]
+      ..sort((a, b) => (a['first_seq']! as int).compareTo(b['first_seq']! as int));
   }
 
   void _queueMessage(
@@ -791,8 +951,11 @@ class CompanionMemoryStore {
     required int firstSeq,
     required int at,
   }) {
-    final reason = role != 'user' || scope != 'real'
+    final screen = role == 'assistant' && id.startsWith('screen:');
+    final reason = (role != 'user' && !screen) || scope != 'real'
         ? 'not_real_user'
+        : screen && !screenMemoryEnabled
+        ? 'screen_memory_disabled'
         : firstSeq <= (archive['history_after_seq'] as int)
         ? 'history_cutoff'
         : null;
@@ -1615,7 +1778,7 @@ class CompanionMemoryStore {
       if (row['claim_state'] != 'pending' ||
           row['claim_rev'] != row['source_rev'] ||
           row['claim_seq'] != row['event_seq'] ||
-          row['role'] != 'user' ||
+          (row['role'] != 'user' && !isCompanionScreenMemorySource(row)) ||
           row['scope'] != 'real' ||
           (row['first_seq'] as int) <= cutoff) {
         return null;
@@ -3075,7 +3238,11 @@ class CompanionMemoryStore {
     String? followupId,
     String? noticeEventId,
     String? noticePersonId,
+    MemoryRow? memoryCandidate,
   }) {
+    if (memoryCandidate != null && (kind != 'signal' || followupId != null || noticeEventId != null)) {
+      throw ArgumentError('A memory topic must be its own signal');
+    }
     if (noticeEventId != null) {
       _noticeIdentity(noticeEventId);
       if (noticePersonId != null) _noticeIdentity(noticePersonId);
@@ -3103,6 +3270,15 @@ class CompanionMemoryStore {
       if (noticeEventId != null && !_noticeMaySpeak(eventId: noticeEventId, personId: noticePersonId, nowMs: nowMs)) {
         return null;
       }
+      if (memoryCandidate != null &&
+          (!isMemoryInitiativeCurrent(
+                memoryCandidate,
+                nowMs: nowMs,
+                characterId: memoryCandidate['character_id'] as String?,
+              ) ||
+              _memoryInitiativeSpent(memoryCandidate['key']! as String))) {
+        return null;
+      }
       if (kind == 'followup') {
         if (spent.any((row) => row['kind'] == 'followup')) return null;
         final rows = _db.select('SELECT * FROM memory_followups WHERE id=?', [followupId]);
@@ -3111,7 +3287,10 @@ class CompanionMemoryStore {
         }
         _db.execute("UPDATE memory_followups SET state='reserved' WHERE id=?", [followupId]);
       }
-      final id = _createId();
+      // Released attempts get a fresh suffix. An old render receipt can
+      // never settle a later attempt, while this transaction serializes the
+      // topic check with its ordinary shared presentation reservation.
+      final id = memoryCandidate == null ? _createId() : 'memory:${memoryCandidate['key']}:${_createId()}';
       _db.execute(
         '''
         INSERT INTO memory_initiative_spends(id,opportunity_id,kind,reserved_at_ms,state) VALUES(?,?,?,?,'reserved')

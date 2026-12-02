@@ -190,6 +190,68 @@ void main() {
       });
     }
 
+    test('screen lines use a disjoint typed request over the real tunnel carrier', () async {
+      final target = await signInAndFindHost();
+      final client = await account.connectHost(target, muxOptions: fastMux);
+      const id = 'screen:session-1:550e8400-e29b-41d4-a716-446655440000';
+      Map<String, Object?>? received;
+      host.handlers['session/prompt'] = (args) {
+        received = args;
+        return {
+          'ok': true,
+          'value': {'accepted': true},
+        };
+      };
+      await client.appendCompanionScreenLine(
+        sessionId: 'session-1',
+        id: id,
+        text: '我们刚才一起笑了。',
+        saidAtUtc: 1796126400000,
+        source: const ModelSelection(provider: 'phone-provider', model: 'phone-model'),
+      );
+      expect(received, {
+        'request': {
+          'kind': 'companion-screen-line',
+          'sessionId': 'session-1',
+          'id': id,
+          'text': '我们刚才一起笑了。',
+          'saidAtUtc': 1796126400000,
+          'source': {'provider': 'phone-provider', 'model': 'phone-model'},
+        },
+      });
+      expect(host.calls.where((call) => call.$1 == 'session/prompt'), hasLength(1));
+    });
+
+    test('an old screen-line codec refusal has no user-prompt fallback or replay', () async {
+      final target = await signInAndFindHost();
+      final client = await account.connectHost(target, muxOptions: fastMux);
+      host.handlers['session/prompt'] = (args) => {
+        'ok': false,
+        'error': {
+          'code': 'gateway/input-invalid',
+          'message': 'Old request codec rejected the new branch',
+          'details': <String, Object?>{},
+        },
+      };
+      await expectLater(
+        client.appendCompanionScreenLine(
+          sessionId: 'session-1',
+          id: 'screen:session-1:550e8400-e29b-41d4-a716-446655440000',
+          text: '只说一次。',
+          saidAtUtc: 1796126400000,
+          source: const ModelSelection(provider: 'phone-provider', model: 'phone-model'),
+        ),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'gateway/input-invalid')),
+      );
+      final calls = host.calls.where((call) => call.$1 == 'session/prompt').toList();
+      expect(calls, hasLength(1));
+      final request = calls.single.$2['request']! as Map;
+      expect(request.keys, isNot(contains('content')));
+      expect(request.keys, isNot(contains('requestId')));
+      expect(request.keys, isNot(contains('mode')));
+      expect(host.calls.any((call) => call.$1 == 'commands/execute'), isFalse);
+    });
+
     test('describe first, then the same DshClient API (list, create, watch)', () async {
       final target = await signInAndFindHost();
       final states = <RemoteConnectionState>[];
@@ -613,6 +675,31 @@ void main() {
       );
       expect(server.controlConnects, connects);
       expect(asked, isFalse);
+    });
+
+    test('a probe at the pending RPC limit preserves the session and its in-flight reads', () async {
+      final target = await signInAndFindHost();
+      final client = await account.connectHost(target, muxOptions: fastMux);
+      final carrier = client.remoteCarrier!;
+      final session = carrier.session!;
+      int describes() => host.rpcMethods.where((m) => m == 'harness.transport.describe').length;
+      final before = describes();
+
+      final reads = Future.wait([
+        for (var i = 0; i < maxPendingRpc; i++)
+          client.listSessions().then<Object>((rows) => rows.single.sessionId, onError: (Object error) => error),
+      ]);
+      // Let the reads reserve their slots before the loopback Host can reply.
+      await Future<void>.microtask(() {});
+      final healthy = await carrier.probe();
+
+      expect(await reads, everyElement('session-1'));
+      expect(healthy, isTrue);
+      expect(session.isClosed, isFalse);
+      expect(describes(), before);
+      expect(await carrier.probe(), isTrue);
+      expect(describes(), before + 1);
+      expect(carrier.session, same(session));
     });
 
     test('probe detects a stalled tunnel, shares its RPC, and reconnects', () async {

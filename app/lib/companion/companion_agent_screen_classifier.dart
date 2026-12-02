@@ -1,5 +1,8 @@
 part of 'companion_agent.dart';
 
+/// Her decoded reading travels with the actual model route, outside model JSON.
+typedef CompanionScreenClassification = ({Map<String, Object?> reading, ModelSelection source});
+
 extension CompanionAgentScreenClassifier on CompanionAgent {
   /// Selection is local intent; only a fresh, live catalog can name a route.
   /// The image itself is still obtained later from the qualified native frame.
@@ -61,7 +64,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
 
   /// One classification attempt. Screen text/pixels are data, never a user
   /// source or tool grant; an image failure never retries as a text request.
-  Future<Map<String, Object?>?> classifyScreen({
+  Future<CompanionScreenClassification?> classifyScreen({
     required Map<String, Object?> context,
     CompanionScreenVisionRoute? vision,
     CompanionScreenImage? image,
@@ -113,7 +116,11 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         'scene只取gaming/coding/video/reading/chatting/idle/other。'
         '屏幕上有意思的事，比如游戏、视频、聊天里的梗、代码报错、购物、深夜还在刷，就在quip里主动说一句，salience给高些；'
         '像在旁边一起看的朋友，用你自己的口吻，可以吐槽、调侃、关心。实在没什么可说时quip为空。'
-        '不剧透；不重复最近说过的话。密码、验证码、银行和支付页这类敏感内容不念出来，也不写进quip。';
+        'your_recent_screen_lines是你最近看屏已经说过的话，minutes_ago是几分钟前：$companionScreenRepeatRule$companionScreenStaticRule'
+        '不剧透。密码、验证码、银行和支付页这类敏感内容不念出来，也不写进quip。';
+    // Her own screen lines go to either route; the picture route never gets
+    // the private conversation.
+    final lately = companionScreenLinesInput(companionScreenLinesLately(owner, role), now: visit.clock().wallMs);
     if (image != null) {
       if (vision == null || !vision.available || isCurrentObservation == null) return null;
       return _classifyScreenImage(
@@ -121,7 +128,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         vision: vision,
         image: image,
         system: system,
-        input: jsonEncode({'screen_observation': context}),
+        input: jsonEncode({'screen_observation': context, if (lately.isNotEmpty) 'your_recent_screen_lines': lately}),
         current: current,
         isCurrentObservation: isCurrentObservation,
       );
@@ -132,6 +139,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       'recent_conversation': [
         for (final row in history) {'role': row['role'], 'text': row['text']},
       ],
+      if (lately.isNotEmpty) 'your_recent_screen_lines': lately,
     });
     // The same model route as her screen asides: the Host in Full mode, the
     // phone's model in Light. No usable route is the only reason to skip.
@@ -193,7 +201,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         },
       );
       if (!live() || message == null || message.calls.isNotEmpty) return null;
-      return _screenJson(message.text);
+      return _screenJson(message.text, ModelSelection(provider: route.provider, model: route.model));
     } on Object {
       return null;
     } finally {
@@ -216,7 +224,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     }
   }
 
-  Future<Map<String, Object?>?> _classifyScreenImage({
+  Future<CompanionScreenClassification?> _classifyScreenImage({
     required CompanionMemoryOwner owner,
     required CompanionScreenVisionRoute vision,
     required CompanionScreenImage image,
@@ -235,7 +243,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       current: current,
       stillShown: isCurrentObservation,
     );
-    return text == null ? null : _screenJson(text);
+    return text == null ? null : _screenJson(text, vision.selection);
   }
 
   /// The person asked her to look at one of their photos: it goes to the same
@@ -387,12 +395,14 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
 }
 
 /// The one JSON line, also when a model wraps it in a code fence.
-Map<String, Object?>? _screenJson(String text) {
+CompanionScreenClassification? _screenJson(String text, ModelSelection source) {
   final start = text.indexOf('{'), end = text.lastIndexOf('}');
   if (start < 0 || end < start) return null;
   try {
     final decoded = jsonDecode(text.substring(start, end + 1));
-    return decoded is Map && decoded.keys.every((key) => key is String) ? Map<String, Object?>.from(decoded) : null;
+    return decoded is Map && decoded.keys.every((key) => key is String)
+        ? (reading: Map<String, Object?>.from(decoded), source: source)
+        : null;
   } on FormatException {
     return null;
   }

@@ -244,8 +244,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// What is under the open log (her input, a question of her host's), as laid out.
   double _bottomHeight = _composerRoom;
   ({(CompanionMemoryStore, int, int, String?, String) key, List<CompanionLogEntry> entries})? _savedLightLog;
-  ({(CompanionMemoryStore, int, int, String?, String) key, List<({DateTime at, String text})> lines})?
-  _savedScreenLines;
+  ({
+    (CompanionMemoryStore, int, int, String?, String, String, int) key,
+    List<({String id, DateTime at, String text})> lines,
+  })? _savedScreenLines;
 
   /// What she's doing in her corner (the stage's word for it).
   String _home = 'idle';
@@ -407,6 +409,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _say(l10n.companionRawEraseGone);
       return;
     }
+    // Her 删掉 confirmed it (a 保留 tapped after that is told it already went, without a thud).
+    if (erase && result.state == 'confirmed') Feel.thud();
     setState(() {});
     _say(switch (result.state) {
       'confirmed' => l10n.companionRawErased,
@@ -2047,6 +2051,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final name = entry.character.name ?? l10n.companionDefaultName;
     final ok = await _confirm(l10n.companionRosterRemove, l10n.companionRosterRemoveConfirm(name));
     if (!ok || !mounted) return;
+    Feel.thud();
     try {
       await _store?.removeShelved(entry.key);
       unawaited(companionForgetIdentity(ref, entry.key));
@@ -2717,22 +2722,30 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     ];
   }
 
-  /// What she said about the screen in host session [session], kept on this
-  /// phone: the session never had these, so the full-mode log puts them
-  /// between its turns.
-  List<({DateTime at, String text})> _screenLines(String session) {
+  List<({String id, DateTime at, String text})> _screenLines(String session) {
     final store = _memoryOwner?.store;
     if (store == null) return const [];
     final role = _attachment.characterId;
     final archive = store.archive;
-    final key = (store, archive['next_seq']! as int, archive['control_revision']! as int, role, session);
+    final phone = store.lightSessionId;
+    final binding = ref.read(companionSessionsProvider.notifier)
+        .ofCharacter(ref.read(activeHostProvider), _characterSourceKey);
+    final afterSeq = binding != null && binding.sessionId == session && binding.memoryArchiveId == archive['id']
+        ? binding.phoneScreenAfterSeq
+        : 0;
+    final key = (store, archive['next_seq']! as int, archive['control_revision']! as int, role, session, phone, afterSeq);
     final previous = _savedScreenLines;
     if (previous != null && previous.key == key) return previous.lines;
     final lines = [
-      for (final row in store.messages())
-        if (companionScreenLineIn(row['id']! as String, session) && row['character_id'] == role)
-          (at: DateTime.fromMillisecondsSinceEpoch(row['said_at_utc']! as int, isUtc: true), text: row['text']! as String),
-    ]..sort((a, b) => a.at.compareTo(b.at));
+      for (final row in store.screenMessagesForLog(
+        hostSessionId: session, phoneSessionId: phone, characterId: role, phoneAfterSeq: afterSeq,
+      ))
+        (
+          id: row['id']! as String,
+          at: DateTime.fromMillisecondsSinceEpoch(row['said_at_utc']! as int, isUtc: true),
+          text: row['text']! as String,
+        ),
+    ];
     _savedScreenLines = (key: key, lines: lines);
     return lines;
   }
@@ -2758,7 +2771,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               chat.items,
               emotions: _moves.emotionLabels,
               actions: _moves.actionLabels,
-              asides: _screenLines(id),
+              phoneScreenLines: _screenLines(id),
+              hostScreenLineIds: {
+                for (final event in controller.events.whereType<AssistantMessageEvent>())
+                  if (event.message.id.startsWith(companionScreenLinePrefix)) event.message.id,
+              },
               artifacts: ref.watch(sessionArtifactsProvider(id)),
               olderToCome: chat.hasMoreHistory,
             ),
@@ -3262,6 +3279,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _openScreen() {
     final screen = ref.read(companionAlwaysOnOwnerProvider).screen;
     unawaited(screen.refresh());
+    final memory = _openMemory();
     unawaited(
       showAppSheet<void>(
         context,
@@ -3346,6 +3364,14 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                                 },
                               ),
                             );
+                          },
+                        ),
+                        // What they watched together becomes her shared memories and diary; off keeps only her lines.
+                        FutureBuilder<CompanionMemoryOwner>(
+                          future: memory,
+                          builder: (sheet, snapshot) => switch (snapshot.data) {
+                            final owner? => _ScreenMemorySwitch(owner),
+                            _ => const SizedBox.shrink(),
                           },
                         ),
                       ],
@@ -3754,11 +3780,17 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   Future<void> _restart() async {
     final l10n = context.l10n;
+    final current = _currentRoom();
     final ok = await _confirm(l10n.companionMenuRestart, l10n.companionMenuRestartLightConfirm);
-    if (!ok || !mounted || !_attachment.isAttached) return;
+    if (!ok || !mounted || !current()) return;
     _hush();
     _settleTimer?.cancel();
-    await _attachment.restart();
+    try {
+      await _attachment.restart();
+    } on Object catch (error) {
+      if (mounted && _attachment.isAttached) failed(error);
+      return;
+    }
     if (!mounted || !_attachment.isAttached) return;
     setState(() {
       _running = false;
@@ -3775,6 +3807,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _bundledHere ? l10n.companionMenuRemoveConfirmBundled : l10n.companionMenuRemoveConfirm,
     );
     if (!ok || !mounted) return;
+    Feel.thud();
     // Removed on purpose: the pack inside the app doesn't come back by itself.
     unawaited(SharedPreferences.getInstance().then((p) => p.setBool(_packRemovedKey, true)));
     setState(() {
@@ -4796,4 +4829,44 @@ class _RenderMeasured extends RenderProxyBox {
     _said = height;
     WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(height));
   }
+}
+
+/// 看屏时的事也记住. A choice that could not be saved is said here, in the
+/// sheet (a page snackbar would sit under it), and only the latest change
+/// decides what it says. The choice itself already holds for this run.
+class _ScreenMemorySwitch extends StatefulWidget {
+  const _ScreenMemorySwitch(this.owner);
+
+  final CompanionMemoryOwner owner;
+
+  @override
+  State<_ScreenMemorySwitch> createState() => _ScreenMemorySwitchState();
+}
+
+class _ScreenMemorySwitchState extends State<_ScreenMemorySwitch> {
+  bool _notSaved = false;
+  int _attempt = 0;
+
+  Future<void> _change(bool on) async {
+    final attempt = ++_attempt;
+    var saved = true;
+    try {
+      await widget.owner.setScreenMemoryEnabled(on);
+    } on Object {
+      saved = false;
+    }
+    if (mounted && attempt == _attempt) setState(() => _notSaved = !saved);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.owner,
+    builder: (context, _) => SettingsSwitchTile(
+      tinted: false,
+      title: context.l10n.companionScreenMemory,
+      subtitle: _notSaved ? context.l10n.companionScreenMemoryNotSaved : context.l10n.companionScreenMemoryHint,
+      value: widget.owner.screenMemoryEnabled,
+      onChanged: (on) => unawaited(_change(on)),
+    ),
+  );
 }

@@ -18,6 +18,8 @@ class CompanionScreenObserver {
     agent.onScreenCost = _costCallback;
     _routeCallback = _routeChanged;
     agent.onScreenRouteChanged = _routeCallback;
+    _cancelCallback = _retireSample;
+    agent.onScreenCancelled = _cancelCallback;
     state.addListener(_schedule);
   }
   final CompanionAgent agent;
@@ -28,6 +30,7 @@ class CompanionScreenObserver {
   late final void Function(String) _userCallback;
   late final void Function(String, int, double?) _costCallback;
   late final void Function() _routeCallback;
+  late final void Function() _cancelCallback;
   StreamSubscription<dynamic>? _subscription;
   Timer? _timer;
   bool _active = false;
@@ -103,6 +106,7 @@ class CompanionScreenObserver {
     if (agent.onScreenUserText == _userCallback) agent.onScreenUserText = null;
     if (agent.onScreenCost == _costCallback) agent.onScreenCost = null;
     if (agent.onScreenRouteChanged == _routeCallback) agent.onScreenRouteChanged = null;
+    if (agent.onScreenCancelled == _cancelCallback) agent.onScreenCancelled = null;
     state.dispose();
   }
 
@@ -209,9 +213,14 @@ class CompanionScreenObserver {
     return route;
   }
 
-  void _cancel() {
+  // Agent stop/restart also retires a decoded quip waiting on a native reply.
+  // This callback only drops the sample; it never cancels the Agent again.
+  void _retireSample() {
     _generation++;
     _inFlightSample = null;
+  }
+
+  void _cancel() {
     agent.cancelScreenObservation();
   }
 
@@ -338,14 +347,14 @@ class CompanionScreenObserver {
       if (!await _permit('cheap', token) || !_enabled || generation != _generation) return;
       _pace.cheapStarted(now);
       if (!await _valid(token, generation)) return;
-      final reading = CompanionScreenReading.parse(
-        await agent.classifyScreen(
-          context: context,
-          vision: image == null ? null : vision,
-          image: image,
-          isCurrentObservation: () => _valid(token, generation),
-        ),
+      final classification = await agent.classifyScreen(
+        context: context,
+        vision: image == null ? null : vision,
+        image: image,
+        isCurrentObservation: () => _valid(token, generation),
       );
+      if (classification == null) return;
+      final reading = CompanionScreenReading.parse(classification.reading);
       if (reading == null || !await _valid(token, generation)) return;
       // This is only a local same-day activity label; no screenshot or source text.
       await _channel.invokeMethod<Object?>('companionScreenState', {'op': 'note', 'scene': reading.scene});
@@ -373,6 +382,9 @@ class CompanionScreenObserver {
           _enabled &&
           generation == _generation &&
           _pace.quipIsNew(reading.quip) &&
+          // What she said lately, kept on this phone: survives a restart, and
+          // counts her asides as well as her quips.
+          !agent.screenLineRepeats(reading.quip) &&
           // Every line she says, a quip too, counts toward an hourly limit the person set.
           await _permit('serious', token) &&
           await _valid(token, generation)) {
@@ -380,6 +392,7 @@ class CompanionScreenObserver {
           text: reading.quip,
           emotion: reading.emotion,
           observedAtMs: sample['observed_at_ms']! as int,
+          source: classification.source,
           app: sample['package_name']! as String,
           scene: reading.scene,
         );
