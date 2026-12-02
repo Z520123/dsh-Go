@@ -153,6 +153,20 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
         self.invalidate(); self.defaults.set(true, forKey: "dsh.ios.phone.xctest.enabled")
         return self.answer(true)
       }
+    case "probeSession":
+      // 镜像挂上以后，真的开一个自动化会话试试。开不起来就把原因带回去，
+      // 不用等点到一半才发现会话根本起不来。
+      begin(reply) { [weak self] id in
+        guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
+        guard self.enabled, self.pairing.hasRecord, !self.legacyPresent else {
+          return self.answer(false, code: "ERR_PHONE_LINK_DISABLED")
+        }
+        let inProcess = IOSPhoneInProcess.shared
+        guard inProcess.available else { return self.answer(false, code: "ERR_PHONE_DDI_REQUIRED") }
+        let prepared = await inProcess.prepare()
+        guard self.current(id) else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+        return self.answer(prepared.ok, code: prepared.ok ? "OK" : "ERR_PHONE_SESSION")
+      }
     case "setAppBackend":
       guard foreground, let bundle = args["app"] as? String, Self.bundleID(bundle),
         let backend = args["backend"] as? String, ["automatic", "coredevice", "xctest"].contains(backend),

@@ -172,6 +172,8 @@ abstract interface class PhoneLinkApi {
   Future<PhoneLinkResult> setXCTestEnabled(bool enabled);
   Future<PhoneLinkResult> checkConnection();
   Future<PhoneLinkResult> mountDDI();
+  /// 镜像挂上以后，试一次能不能开自动化会话。
+  Future<PhoneLinkResult> probeSession();
   Future<PhoneLinkResult> cancelPreparation();
   Future<PhoneLinkResult> restoreClipboard({bool overwriteChanged = false});
   Future<PhoneLinkResult> discardSavedClipboard();
@@ -219,6 +221,9 @@ final class PhoneLinkChannel implements PhoneLinkApi {
   Future<PhoneLinkResult> checkConnection() => _call('checkConnection');
   @override
   Future<PhoneLinkResult> mountDDI() => _call('mountDDI');
+
+  @override
+  Future<PhoneLinkResult> probeSession() => _call('probeSession');
   @override
   Future<PhoneLinkResult> cancelPreparation() => _call('cancelPreparation');
   @override

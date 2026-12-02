@@ -35,6 +35,7 @@ String phoneLinkFailureText(L10n l10n, String code) => switch (code) {
   'ERR_PHONE_DDI_DOWNLOAD' || 'ERR_PHONE_DDI_CACHE' => l10n.iosPhoneLinkErrorDdiDownload,
   'ERR_PHONE_DDI_INTEGRITY' => l10n.iosPhoneLinkErrorDdiIntegrity,
   'ERR_PHONE_DDI_UNSUPPORTED_DEVICE' => l10n.iosPhoneLinkErrorDdiUnsupported,
+  'ERR_PHONE_SESSION' => l10n.iosPhoneLinkErrorSession,
   'ERR_PHONE_DDI_MOUNT' ||
   'ERR_PHONE_DDI_PERSONALIZATION' ||
   'ERR_PHONE_FOREIGN_MEDIA_SESSION' => l10n.iosPhoneLinkErrorDdiMount,
@@ -211,6 +212,18 @@ class PhoneLinkSection extends ConsumerWidget {
                         : l10n.iosPhoneLinkDdiDownload,
                     onPressed: canCheck ? () => run(PhoneLinkStep.mount) : null,
                   ),
+          ),
+        // 镜像挂上以后才有意义：能开会话，后面的读屏和点按才用得了。
+        if (status.enabled && paired && mounted)
+          ListPageRow(
+            icon: AppIcons.operate,
+            title: l10n.iosPhoneLinkProbe,
+            subtitle: pick(failureFor({PhoneLinkStep.probe}), l10n.iosPhoneLinkProbeHint),
+            subtitleMaxLines: 3,
+            trailing: FixButton(
+              label: l10n.iosPhoneLinkCheck,
+              onPressed: canCheck ? () => run(PhoneLinkStep.probe) : null,
+            ),
           ),
         if (faulted)
           ListPageRow(
