@@ -54,7 +54,7 @@ export function guestDescription(metadata) {
     + '缺少 git、rg、jq 等命令时请在 Linux 内安装；失败不会回退到虚拟 shell。'
     + '仅静态明确且不混用 Linux 或不透明执行的 node <script.js|script.cjs|script.mjs> 脚本仍使用引擎 Node Worker；混合脚本先拒绝、不执行。'
     + '未选择 Node Worker 的动态命令或 source/eval 全在 Linux 内执行，其中的 node 指 Linux 程序，不是引擎 Worker。'
-    + '宿主仅映射工作区 /workspace 和私有临时目录 /tmp；完全权限也不会扩大这些宿主挂载范围。';
+    + '宿主映射工作区 /workspace、私有临时目录 /tmp，以及 DSH 数据目录 /dsh-home（附件在 /dsh-home/attachments，插件与配置也在其下）；完全权限不会扩大其它宿主路径。';
 }
 
 // Apply transport/queue availability without booting or probing either one.

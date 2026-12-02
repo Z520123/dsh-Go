@@ -1153,10 +1153,13 @@ final class EngineChannel: NSObject, FlutterStreamHandler {
       if linuxStartup.available {
         pendingGuestTemporary = try GuestStartupTemporary.create(url: linuxTemporary, generation: runtimeGeneration)
       }
-      let protectedPaths = [dshHome, agentsHome, cache, installer.root, filesDirectory.appendingPathComponent("dsh-guest", isDirectory: true)].map { $0.standardizedFileURL.path }
+      // dshHome 不再受保护：它作为 /dsh-home 显式挂给 Linux guest，
+      // 让附件（attachments）、插件与配置对 shell 可见。
+      let protectedPaths = [agentsHome, cache, installer.root, filesDirectory.appendingPathComponent("dsh-guest", isDirectory: true)].map { $0.standardizedFileURL.path }
       var linuxSnapshot = linuxStartup.routingSnapshot
       linuxSnapshot["root"] = linux.root.path
       linuxSnapshot["temporaryRoot"] = linuxTemporary.path
+      linuxSnapshot["appHome"] = dshHome.standardizedFileURL.path
       linuxSnapshot["addon"] = (native?.frameworks ?? "") + "/DshGuestBridge.framework/DshGuestBridge"
       linuxSnapshot["protectedPaths"] = protectedPaths
       try native?.configureGuest(linuxSnapshot)

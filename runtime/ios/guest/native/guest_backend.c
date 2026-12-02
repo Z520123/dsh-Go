@@ -35,7 +35,7 @@ static char *root_path, *crash_directory;
 static struct dsh_crash_guard crash_guard = DSH_CRASH_GUARD_INIT;
 static struct dsh_path_span *protected;
 static size_t protected_count;
-static int workspace_mounted, temp_mounted, waiting, install_change;
+static int workspace_mounted, temp_mounted, dshhome_mounted, waiting, install_change;
 
 static int host_error(int e) {
   switch (e) {
@@ -153,7 +153,7 @@ int dsh_guest_initialize(const struct dsh_guest_options *options) {
   if (!e) e = host_error(become_first_process());
   if (!e) {
     supervisor = current;
-    static const char *dirs[] = {"/workspace", "/tmp", "/proc", "/dev", "/dev/pts"};
+    static const char *dirs[] = {"/workspace", "/tmp", "/dsh-home", "/proc", "/dev", "/dev/pts"};
     for (size_t i = 0; !e && i < sizeof dirs / sizeof dirs[0]; ++i)
       e = guest_dir(dirs[i]);
   }
@@ -221,7 +221,11 @@ static char *pack(const char *const *values, size_t count, int env) {
 static int unmount_job(void) {
   int e = 0;
   lock(&mounts_lock);
-  if (temp_mounted) {
+  if (dshhome_mounted) {
+    e = do_umount("/dsh-home");
+    if (!e) dshhome_mounted = 0;
+  }
+  if (!e && temp_mounted) {
     e = do_umount("/tmp");
     if (!e) temp_mounted = 0;
   }
@@ -255,7 +259,7 @@ int dsh_guest_start_with_permissions(const struct dsh_guest_request *request,
   pthread_mutex_lock(&gate);
   int e = state == DSH_GUEST_RUNNING ? EBUSY :
           state != DSH_GUEST_READY ? EIO : 0;
-  dsh_root *workspace = NULL, *temporary = NULL;
+  dsh_root *workspace = NULL, *temporary = NULL, *app_home = NULL;
   struct task *saved = current, *task = NULL;
   struct dsh_job_stdio io = {{NULL, NULL, NULL}, {-1, -1, -1}};
   uint64_t generation = 0;
@@ -277,6 +281,13 @@ int dsh_guest_start_with_permissions(const struct dsh_guest_request *request,
       if (!temporary) e = errno;
       free(deny);
     }
+  }
+  // 可选的 /dsh-home：宿主显式要求公开 DSH 数据目录时才能挂。
+  // 只读会话里它跟 workspace 一样保持只读，不因这是 App 数据目录而放宽。
+  if (!e && request->app_home && request->app_home[0]) {
+    struct dsh_path_span path = {request->app_home, strlen(request->app_home)};
+    app_home = dsh_admit_workspace(path, protected, protected_count, request->workspace_readonly != 0);
+    if (!app_home) e = errno;
   }
   // DNS synchronization already calls into the guest filesystem. Persist first,
   // before any iSH work; rejected/queued calls never own another task's record.
@@ -307,6 +318,10 @@ int dsh_guest_start_with_permissions(const struct dsh_guest_request *request,
   if (!e) {
     e = host_error(dsh_bound_mount("/tmp", temporary, 0, 0));
     if (!e) { temporary = NULL; temp_mounted = 1; }
+  }
+  if (!e && app_home) {
+    e = host_error(dsh_bound_mount("/dsh-home", app_home, 0, 0));
+    if (!e) { app_home = NULL; dshhome_mounted = 1; }
   }
   if (!e) e = host_error(become_new_init_child());
   if (!e) {
@@ -352,6 +367,7 @@ int dsh_guest_start_with_permissions(const struct dsh_guest_request *request,
   dsh_job_stdio_close(&io);
   if (workspace) dsh_root_free(workspace);
   if (temporary) dsh_root_free(temporary);
+  if (app_home) dsh_root_free(app_home);
   pthread_mutex_unlock(&gate);
   free(args); free(env);
   return e;

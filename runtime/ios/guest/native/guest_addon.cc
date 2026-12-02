@@ -97,7 +97,7 @@ struct Job {
   Owner *owner;
   CapturedClock clock;
   uint64_t id = 0, native_id = 0;
-  std::string root, cwd, workspace, temporary;
+  std::string root, cwd, workspace, temporary, app_home;
   std::vector<std::string> argv, env, protected_paths;
   napi_ref callback = nullptr, resource = nullptr; // Node loop only.
   napi_async_context async_context = nullptr; // Node loop only.
@@ -150,6 +150,15 @@ bool property_string(napi_env env, napi_value object, const char *name, std::str
   napi_value value;
   return napi_get_named_property(env, object, name, &value) == napi_ok &&
          string(env, value, out, 4096) && !out.empty();
+}
+// 可选路径字段：属性不存在或为 undefined 时保持空串（不挂载）。
+bool optional_property_string(napi_env env, napi_value object, const char *name, std::string &out) {
+  napi_value value;
+  if (napi_get_named_property(env, object, name, &value) != napi_ok) return true;
+  napi_valuetype type;
+  if (napi_typeof(env, value, &type) != napi_ok) return false;
+  if (type == napi_undefined) return true;
+  return string(env, value, out, 4096);
 }
 bool identity_number(napi_env env, napi_value object, const char *name, uint64_t &out) {
   napi_value key; bool own = false; std::string value;
@@ -256,7 +265,8 @@ void coordinate(std::shared_ptr<Job> job) {
     if (!error) {
       auto argv = pointers(job->argv), env = pointers(job->env);
       dsh_guest_request request{argv.data(), job->argv.size(), env.data(), job->env.size(),
-          job->cwd.c_str(), job->workspace.c_str(), job->temporary.c_str(), job->read_only ? 1 : 0};
+          job->cwd.c_str(), job->workspace.c_str(), job->temporary.c_str(),
+          job->app_home.empty() ? nullptr : job->app_home.c_str(), job->read_only ? 1 : 0};
       error = dsh_guest_start_with_permissions(&request, output, job.get(), &native_id,
           job->root_writable ? 1 : 0,
           job->clock.value.now_ms, job->clock.value.context);
@@ -425,6 +435,7 @@ napi_value start(napi_env env, napi_callback_info info) {
         !property_string(env, args[0], "cwd", job->cwd) ||
         !property_string(env, args[0], "workspace", job->workspace) ||
         !property_string(env, args[0], "temporary", job->temporary) ||
+        !optional_property_string(env, args[0], "appHome", job->app_home) ||
         !strings(env, args[0], "argv", job->argv, budget) || job->argv.empty() || job->argv[0].empty() ||
         !strings(env, args[0], "env", job->env, budget) ||
         napi_get_named_property(env, args[0], "readOnly", &read_only) != napi_ok ||

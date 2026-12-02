@@ -16,6 +16,7 @@ export function createNativeGuestChannel(native, { root, protectedPaths = [], re
       });
       const workspace = request.mounts.find(m => m.guest === '/workspace')?.host;
       const temporary = request.mounts.find(m => m.guest === '/tmp')?.host;
+      const appHome = request.mounts.find(m => m.guest === '/dsh-home')?.host;
       if (!workspace || !temporary || !['read-only', 'workspace-write'].includes(request.mode)) throw new TypeError('Invalid guest mounts or policy');
       const completion = Promise.withResolvers();
       completion.promise.catch(() => {});
@@ -80,6 +81,7 @@ export function createNativeGuestChannel(native, { root, protectedPaths = [], re
         } else fail(new Error('Unknown guest event'));
       };
       id = native.start({ root, cwd: request.cwd, workspace, temporary,
+        ...(appHome === undefined ? {} : { appHome }),
         argv: [...request.argv], env: Object.entries(request.env).map(([k, v]) => `${k}=${v}`),
         readOnly: request.mode === 'read-only', rootWritable: request.rootWritable === true,
         ...(request.rootWritable === true ? { expectedRootDevice: request.expectedRootDevice, expectedRootInode: request.expectedRootInode } : {}), protectedPaths: [...protectedPaths] }, event);

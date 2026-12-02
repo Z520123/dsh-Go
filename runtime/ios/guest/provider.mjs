@@ -12,13 +12,15 @@ export class GuestProvider {
   #forbiddenRoots;
   #readMetadata;
   #temporaryRoot;
+  #appHome;
 
   // channel is a trusted main-process native transport, never a model/config
   // supplied object. Merely creating this provider does not boot the guest.
-  constructor({ channel, readMetadata, cleanupDeadline, temporaryRoot, forbiddenRoots = [] } = {}) {
+  constructor({ channel, readMetadata, cleanupDeadline, temporaryRoot, appHome, forbiddenRoots = [] } = {}) {
     if (readMetadata !== undefined && typeof readMetadata !== 'function') throw new TypeError('Invalid trusted guest metadata reader');
     this.#readMetadata = readMetadata;
     this.#temporaryRoot = temporaryRoot;
+    this.#appHome = appHome;
     this.#channel = channel;
     this.#queue = channel && new SerialGuestChannel(channel, { cleanupDeadline });
     this.#forbiddenRoots = [...forbiddenRoots];
@@ -56,7 +58,7 @@ export class GuestProvider {
     }
     // Full access cannot widen the native guest's workspace/temp mounts.
     const mode = policy.mode === 'read-only' ? 'read-only' : 'workspace-write';
-    const paths = new GuestPaths({ workspaceRoot: policy.workspaceRoot, temporaryRoot: this.#temporaryRoot, forbiddenRoots: this.#forbiddenRoots });
+    const paths = new GuestPaths({ workspaceRoot: policy.workspaceRoot, temporaryRoot: this.#temporaryRoot, appHome: this.#appHome, forbiddenRoots: this.#forbiddenRoots });
     const guestCwd = paths.toGuest(cwd);
     if (guestCwd !== '/workspace' && !guestCwd.startsWith('/workspace/')) {
       return fail('ERR_IOS_GUEST_CWD: 请从工作区启动；需要临时目录时在脚本内执行 cd /tmp。', 2);

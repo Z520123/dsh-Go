@@ -96,9 +96,10 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
                                       '  ({ createFilesystem: executionFilesystem } = await '
                                       'import("../../ios/guest/virtual-filesystem.mjs"));\n'
                                       '}\n'
-                                      'const filesystem = executionFilesystem(roots, policy, '
-                                      'workerData.iosGuestTemporaryRoot ? [{ mountPoint: "/tmp", root: '
-                                      'workerData.iosGuestTemporaryRoot }] : []);')),
+                                      'const guestAliases = [];\n'
+                                      'if (workerData.iosGuestTemporaryRoot) guestAliases.push({ mountPoint: "/tmp", root: workerData.iosGuestTemporaryRoot });\n'
+                                      'if (workerData.iosGuestHomeRoot) guestAliases.push({ mountPoint: "/dsh-home", root: workerData.iosGuestHomeRoot });\n'
+                                      'const filesystem = executionFilesystem(roots, policy, guestAliases);')),
  'runtime/ohos/process/runtime.mjs': (('    if (policy.mode !== \'read-only\' && policy.mode !== \'workspace-write\') throw new Error(\'非法的受限运行模式\');',
                                         '    if (policy.mode !== \'read-only\' && policy.mode !== \'workspace-write\' && !(policy.mode === \'danger-full-access\' && this.#guest)) throw new Error(\'非法的受限运行模式\');'),
                                        ('  #createOwnedGitServer;',
@@ -179,7 +180,7 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
                                        # scripts back to the virtual shell, as if it were not installed.
                                        '                roots, linuxCommands: linux?.commands ?? [], iosGuestRouting: !!this.#guest && '
                                        'this.#guest.metadata?.suspended !== true, iosGuestTemporaryRoot: '
-                                       'this.#guestTemporaryRoot,\n'
+                                       'this.#guestTemporaryRoot, iosGuestHomeRoot: this.#guestOwner?.appHome,\n'
                                        '                env, stdin:'),
                                       (': distinctRoots([policy?.workspaceRoot ?? cwd, '
                                        'this.temporaryRoot]);',

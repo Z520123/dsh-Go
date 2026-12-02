@@ -33,18 +33,28 @@ function canonicalDestination(path) {
 }
 
 export class GuestPaths {
-  constructor({ workspaceRoot, temporaryRoot, forbiddenRoots = [] }) {
+  constructor({ workspaceRoot, temporaryRoot, appHome, forbiddenRoots = [] }) {
     const workspace = directory(workspaceRoot), temporary = directory(temporaryRoot);
     if (inside(workspace, temporary) || inside(temporary, workspace)) throw denied('Workspace and private temporary roots must be disjoint');
+    // 宿主显式公开的 DSH 数据目录（/dsh-home），可写；用于附件、插件与配置。
+    const dshHome = appHome ? directory(appHome) : undefined;
+    const mounts = [workspace, temporary];
+    if (dshHome !== undefined) {
+      for (const root of mounts) {
+        if (inside(root, dshHome) || inside(dshHome, root)) throw denied('The DSH data root cannot overlap a workspace or temporary root');
+      }
+      mounts.push(dshHome);
+    }
     for (const path of forbiddenRoots) {
       const blocked = canonicalDestination(resolve(path));
-      for (const root of [workspace, temporary]) {
+      for (const root of mounts) {
         if (inside(root, blocked) || inside(blocked, root)) throw denied('App state overlaps an execution mount');
       }
     }
     this.mounts = Object.freeze([
       Object.freeze({ host: workspace, guest: '/workspace' }),
       Object.freeze({ host: temporary, guest: '/tmp' }),
+      ...(dshHome === undefined ? [] : [Object.freeze({ host: dshHome, guest: '/dsh-home' })]),
     ]);
   }
 

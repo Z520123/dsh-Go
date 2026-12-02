@@ -20,7 +20,7 @@ export function readGuestInstallation(root) {
   } catch (error) { return ['ENOENT', 'ENOTDIR'].includes(error.code) ? 'absent' : 'invalid'; }
 }
 
-export function installGuestOwner({ native, root, protectedPaths, temporaryRoot, readMetadata }) {
+export function installGuestOwner({ native, root, protectedPaths, temporaryRoot, appHome, readMetadata }) {
   const key = Symbol.for('dsh.go.ios.guest.owner');
   if (globalThis[key]) throw new Error('Guest owner already registered');
   const metadata = readMetadata();
@@ -33,7 +33,7 @@ export function installGuestOwner({ native, root, protectedPaths, temporaryRoot,
   let provider, grants;
   try {
     provider = new GuestProvider({ channel: createNativeGuestChannel(native, { root, protectedPaths, readInstallation: () => readGuestInstallation(root) }),
-    temporaryRoot, readMetadata: () => {
+    temporaryRoot, appHome, readMetadata: () => {
       const cached = readMetadata(), current = native.status(), installation = readGuestInstallation(root);
       const available = installation === 'present' && current.available === true && current.state !== 'quarantined';
       return { ...cached, installed: installation === 'invalid' ? 'unknown' : installation, available: cached.available && available,
@@ -54,7 +54,7 @@ export function installGuestOwner({ native, root, protectedPaths, temporaryRoot,
       }
     } finally { grants.close(); budget.dispose(); if (globalThis[key] === owner) delete globalThis[key]; }
   })();
-  const owner = Object.freeze({ provider, temporaryRoot,
+  const owner = Object.freeze({ provider, temporaryRoot, appHome,
     authorizeRootWrite: grants.authorize, prepareRootGrant: grants.prepare, activateRootGrant: grants.activate, deliverOutput: deliverGuestOutput,
     filePath: (path, options, subprocess, flags) => guestFilePath(path, options, subprocess, flags, temporaryRoot), description: guestDescription,
     dispose: disposeOwner });

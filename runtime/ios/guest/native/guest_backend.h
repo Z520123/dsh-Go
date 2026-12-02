@@ -21,6 +21,9 @@ struct dsh_guest_request {
   const char *cwd; // normalized guest path under /workspace
   const char *workspace;
   const char *temporary;
+  // 可选的 DSH 数据目录，挂载为 /dsh-home。NULL 表示不挂（默认）。
+  // 只有宿主显式传入时才会公开；protected_paths 不应再包含它。
+  const char *app_home;
   int workspace_readonly; // 0 or 1: workspace only; controlled tmp remains writable
 };
 struct dsh_guest_result {
