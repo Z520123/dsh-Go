@@ -288,38 +288,32 @@ private final class IOSPhoneDDIDirectory: @unchecked Sendable {
   func remove(_ temporary: String) { _ = unlinkat(descriptor, temporary, 0) }
 }
 
-/// 分段下载：这条网络对长连接很不客气，尤其是文件末尾那几个 KB，
-/// 常常是收了大半才被掐掉。所以这里不放「整段收全才算成功」的账：
-/// 每收到一块就立刻写进文件，断了就从已经落盘的字节接着要。
-/// 一次请求失败只损失最后没收到的那一点，不会把整段白扔。
-/// 下齐以后仍然照目录的校验流程验一遍字节，和整份下载一样严。
-private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessionDataDelegate {
-  // 单次请求最多要这么多；这是请求上限，不是「必须一次拿全」的块。
-  private static let segment: Int64 = 256 * 1024
-  // 连续多少次请求一个字节都没推进，才算这条线真的废了。
-  private static let stalls = 150
-  // 总请求数上限，防死循环。
-  private static let budget = 6000
+/// 并发分块下载：这条网络撑不住任何一条长连接——800 KB 的文件，整份、分段、
+/// 流式接收，怎么试都会在半路被掐断；但它的短连接又快又稳。
+/// 所以这里反过来做：把文件切成许多块，几条连接同时去抢，每块单独重试。
+/// 每块写完就用 pwrite 落到自己的偏移上，块之间互不干扰；
+/// 全部下齐以后再照目录的流程验一遍 SHA-256，一个字节不对都不算数。
+private final class IOSPhoneDDITransfer: @unchecked Sendable {
+  // 块越小单次越不容易被掐断，但也越多连接开销，512 KB 是这两个的折中。
+  private static let block: Int64 = 512 * 1024
+  // 同时抢的块数。实测 8 条能把这条网络的可用带宽吃满。
+  private static let workers = 8
+  // 单块最多试这么多次，试满就记成失败块，最后统一再补一轮。
+  private static let attempts = 40
 
   private let sources: [URL]
   private let directory: IOSPhoneDDIDirectory
   private let temporary: String
   private let asset: IOSPhoneDDICache.Asset
   private let progress: @Sendable (Int64) -> Void
-  private let queue = DispatchQueue(label: "io.github.ccch1mneyyy.dshgo.ddi")
-  private var session: URLSession!
+  private let session: URLSession
+  private let lock = NSLock()
 
-  // 以下状态只在 queue 上读写。
   private var file: Int32 = -1
-  private var offset: Int64 = 0
+  private var completed: Int64 = 0
   private var reported: Int64 = 0
   private var dead = Set<Int>()
-  private var next = 0
-  private var currentTask = -1
-  private var currentSource = -1
-  private var stalled = 0
-  private var requests = 0
-  private var receiver: ((Result<Void, Error>) -> Void)?
+  private var turn = 0
 
   init(sources: [URL], directory: IOSPhoneDDIDirectory, temporary: String, asset: IOSPhoneDDICache.Asset,
        progress: @escaping @Sendable (Int64) -> Void) {
@@ -328,33 +322,32 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
     self.temporary = temporary
     self.asset = asset
     self.progress = progress
-    super.init()
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCredentialStorage = nil
     config.httpAdditionalHeaders = ["Accept-Encoding": "identity"]
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    config.timeoutIntervalForRequest = 45
-    config.timeoutIntervalForResource = 900
-    session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    config.timeoutIntervalForRequest = 30
+    config.timeoutIntervalForResource = 600
+    config.httpMaximumConnectionsPerHost = Self.workers * 2
+    session = URLSession(configuration: config)
   }
 
   func run() async throws {
     let partial = temporary + ".part"
-    // 上一次中断留下的半截先删掉：create 用的是 O_EXCL，留着它只会让每次重试都失败。
     directory.remove(partial)
     defer { directory.remove(partial) }
-    file = try directory.create(partial)
-    do {
-      try await drive()
-    } catch {
-      await settle()
+    let handle = try directory.create(partial)
+    file = handle
+    defer {
       if file >= 0 { close(file); file = -1 }
-      throw error
     }
-    await settle()
-    if file >= 0 { close(file); file = -1 }
+    // 先占满整份大小，各块按自己的偏移直接往里写，不用按顺序。
+    guard ftruncate(file, asset.bytes) == 0 else { throw IOSPhoneDDIError.cache }
+
+    try await gather()
+    session.invalidateAndCancel()
 
     // 下齐了才校验并发布；任何一个字节不对都是 ERR_PHONE_DDI_INTEGRITY。
     let input = open(partial, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
@@ -367,201 +360,101 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
     guard fsync(output) == 0 else { throw IOSPhoneDDIError.cache }
   }
 
-  private enum Step { case finished, gave, fetch(Int) }
-
-  private func drive() async throws {
-    while true {
+  /// 一轮轮把块抢完；这一轮里没抢到的，下一轮再试，最多补 8 轮。
+  private func gather() async throws {
+    let count = Int((asset.bytes + Self.block - 1) / Self.block)
+    var pending = Array(0..<count)
+    var round = 0
+    while !pending.isEmpty {
       try Task.checkCancellation()
-      let step = queue.sync { () -> Step in
-        if self.offset >= self.asset.bytes { return .finished }
-        if self.requests >= Self.budget { return .gave }
-        guard let index = self.pick() else { return .gave }
-        self.requests += 1
-        return .fetch(index)
-      }
-      switch step {
-      case .finished:
-        return
-      case .gave:
-        throw IOSPhoneDDIError.unavailable
-      case .fetch(let index):
-        let before = queue.sync { self.offset }
-        do {
-          try await one(index)
-        } catch is CancellationError {
-          throw CancellationError()
-        } catch {
-          // 这一下没成，但已经落盘的字节算数，下面照实记推进。
+      round += 1
+      if round > 8 { throw IOSPhoneDDIError.unavailable }
+      var missed: [Int] = []
+      var index = 0
+      while index < pending.count {
+        try Task.checkCancellation()
+        let slice = Array(pending[index..<min(index + Self.workers, pending.count)])
+        index += Self.workers
+        let outcomes = await withTaskGroup(of: (Int, Bool).self, returning: [(Int, Bool)].self) { group in
+          for blockIndex in slice {
+            group.addTask { (blockIndex, await self.fetch(blockIndex)) }
+          }
+          var all: [(Int, Bool)] = []
+          for await outcome in group { all.append(outcome) }
+          return all
         }
-        let advanced = queue.sync { () -> Bool in
-          let moved = self.offset > before
-          self.stalled = moved ? 0 : self.stalled + 1
-          return moved
+        for (blockIndex, ok) in outcomes where !ok {
+          missed.append(blockIndex)
         }
-        if advanced { continue }
-        let stalled = queue.sync { self.stalled }
-        if stalled > Self.stalls { throw IOSPhoneDDIError.unavailable }
-        try await Task.sleep(nanoseconds: 600_000_000)
       }
+      pending = missed
     }
   }
 
-  /// 轮着用还没被拉黑的源。被 416 判死的源不再参与。
+  /// 抢一块：从还没被判死的源里挑一个，要这一段，写完就返回成功。
+  private func fetch(_ index: Int) async -> Bool {
+    let offset = Int64(index) * Self.block
+    let end = min(offset + Self.block, asset.bytes) - 1
+    let need = Int(end - offset + 1)
+    guard need > 0 else { return true }
+
+    for _ in 0..<Self.attempts {
+      if Task.isCancelled { return false }
+      guard let which = pick() else { return false }
+      var request = URLRequest(url: sources[which])
+      request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+      do {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { continue }
+        if http.statusCode == 416 {
+          // 这个源对这个文件给出的总长和目录里的对不上，别再问它了。
+          retire(which)
+          continue
+        }
+        guard http.statusCode == 206 || http.statusCode == 200, data.count == need else { continue }
+        let written = data.withUnsafeBytes { buffer -> Int in
+          guard let base = buffer.baseAddress else { return -1 }
+          return pwrite(file, base, need, offset)
+        }
+        guard written == need else { continue }
+        report(need)
+        return true
+      } catch is CancellationError {
+        return false
+      } catch {
+        continue
+      }
+    }
+    return false
+  }
+
   private func pick() -> Int? {
+    lock.lock()
+    defer { lock.unlock() }
     guard !sources.isEmpty else { return nil }
     for _ in 0..<sources.count {
-      let index = next % sources.count
-      next += 1
+      let index = turn % sources.count
+      turn += 1
       if !dead.contains(index) { return index }
     }
     return nil
   }
 
-  private func one(_ index: Int) async throws {
-    let request: URLRequest = queue.sync {
-      let end = min(self.offset + Self.segment, self.asset.bytes)
-      var request = URLRequest(url: self.sources[index])
-      request.setValue("bytes=\(self.offset)-\(end - 1)", forHTTPHeaderField: "Range")
-      return request
-    }
-    let task = session.dataTask(with: request)
-    try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        queue.sync {
-          // 每个请求认自己的号：上一个请求被取消以后，它的回包可能晚到，
-          // 不能让它把这一轮的源记成坏的，也不能把它的数据写进文件。
-          self.currentTask = task.taskIdentifier
-          self.currentSource = index
-          self.receiver = { result in continuation.resume(with: result) }
-          task.resume()
-        }
-      }
-    } onCancel: {
-      task.cancel()
-    }
+  private func retire(_ index: Int) {
+    lock.lock()
+    dead.insert(index)
+    lock.unlock()
   }
 
-  private func settle() async {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      queue.async {
-        self.receiver = nil
-        continuation.resume()
-      }
-    }
-    // 收 session 放在队列外面：invalidateAndCancel 可能回调 delegate，
-    // delegate 又要进这个队列，在队列里调就等于自己等自己。
-    session.invalidateAndCancel()
-  }
-
-  private func finish(_ result: Result<Void, Error>) {
-    guard let receiver = self.receiver else { return }
-    self.receiver = nil
-    receiver(result)
-  }
-
-  // MARK: - URLSessionDataDelegate
-
-  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-                  completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-    queue.sync {
-      guard dataTask.taskIdentifier == self.currentTask else {
-        completionHandler(.cancel)
-        return
-      }
-      guard let http = response as? HTTPURLResponse else {
-        self.finish(.failure(IOSPhoneDDIError.unavailable))
-        completionHandler(.cancel)
-        return
-      }
-      switch http.statusCode {
-      case 206:
-        // 有些中转会把这个头去掉；留着头就必须和我们要的位置对上，否则数据是错位的。
-        if let value = http.value(forHTTPHeaderField: "Content-Range"),
-          let start = Self.rangeStart(value), start != self.offset {
-          self.finish(.failure(IOSPhoneDDIError.integrity))
-          completionHandler(.cancel)
-          return
-        }
-        completionHandler(.allow)
-      case 200:
-        // 这个源不认 Range，整份都发回来了：只能从头写。
-        if self.offset != 0 {
-          guard ftruncate(self.file, 0) == 0 else {
-            self.finish(.failure(IOSPhoneDDIError.cache))
-            completionHandler(.cancel)
-            return
-          }
-          self.offset = 0
-        }
-        completionHandler(.allow)
-      case 416:
-        // 这个源对这个文件给出的总长和目录里的对不上，别再问它了。
-        self.dead.insert(self.currentSource)
-        self.finish(.failure(IOSPhoneDDIError.unavailable))
-        completionHandler(.cancel)
-      default:
-        self.finish(.failure(IOSPhoneDDIError.unavailable))
-        completionHandler(.cancel)
-      }
-    }
-  }
-
-  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-    queue.sync {
-      guard dataTask.taskIdentifier == self.currentTask else { return }
-      guard self.receiver != nil, !data.isEmpty else { return }
-      guard self.offset + Int64(data.count) <= self.asset.bytes else {
-        self.finish(.failure(IOSPhoneDDIError.integrity))
-        return
-      }
-      do {
-        try Self.append(data, to: self.file)
-      } catch {
-        self.finish(.failure(error))
-        return
-      }
-      self.offset += Int64(data.count)
-      // 进度是给人看的，没必要每几 KB 就推一次。
-      if self.offset - self.reported >= 65_536 || self.offset == self.asset.bytes {
-        self.reported = self.offset
-        self.progress(self.offset)
-      }
-    }
-  }
-
-  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    queue.sync {
-      guard task.taskIdentifier == self.currentTask else { return }
-      guard let error else {
-        self.finish(.success(()))
-        return
-      }
-      if (error as? URLError)?.code == .cancelled {
-        self.finish(.failure(CancellationError()))
-      } else {
-        self.finish(.failure(error))
-      }
-    }
-  }
-
-  private static func rangeStart(_ value: String) -> Int64? {
-    guard value.hasPrefix("bytes ") else { return nil }
-    let body = value.dropFirst("bytes ".count)
-    guard let dash = body.firstIndex(of: "-") else { return nil }
-    return Int64(body[..<dash])
-  }
-
-  private static func append(_ data: Data, to file: Int32) throws {
-    var written = 0
-    while written < data.count {
-      let result = data.withUnsafeBytes { buffer -> Int in
-        guard let base = buffer.baseAddress else { return -1 }
-        return Darwin.write(file, base.advanced(by: written), data.count - written)
-      }
-      if result > 0 { written += result; continue }
-      if result < 0, errno == EINTR { continue }
-      throw IOSPhoneDDIError.cache
-    }
+  private func report(_ bytes: Int) {
+    lock.lock()
+    completed += Int64(bytes)
+    let now = completed
+    // 进度是给人看的，没必要每块都推一次。
+    let shouldTell = now == asset.bytes || now - reported >= 262_144
+    if shouldTell { reported = now }
+    lock.unlock()
+    if shouldTell { progress(now) }
   }
 }
 
