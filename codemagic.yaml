@@ -29,6 +29,16 @@ workflows:
           cd app
           flutter pub get --enforce-lockfile
           flutter gen-l10n
+      # GitHub 的 runner 镜像自带 Rust，Codemagic 的没有，所以这一站要自己装。
+      # 版本由 tooling/ios/phone-self-runner/rust-toolchain.toml 钉死（1.99.1），
+      # 脚本里会自己 rustup target add 三个 iOS target，这里只负责把 cargo 放到位。
+      - name: Install Rust
+        script: |
+          set -e
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+          sh /tmp/rustup.sh -y --profile minimal --default-toolchain none --no-modify-path
+          "$HOME/.cargo/bin/rustup" toolchain install 1.99.1 --profile minimal --no-self-update
+          "$HOME/.cargo/bin/cargo" --version
       - name: Prepare the engine
         script: |
           set -e
@@ -37,6 +47,9 @@ workflows:
       - name: Compile for a device, unsigned
         script: |
           set -e
+          # 每个 step 是独立 shell，rustup 装出来的 cargo 要在这里再接一次。
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo --version
           cd app
           bash ../tooling/ios/build.sh --release --no-codesign
       - name: Pack the unsigned app
