@@ -1,0 +1,54 @@
+# Codemagic 版出包流水线：和 .github/workflows/ios-quick.yml 做同一件事，
+# 只是换一台不必排队等 GitHub 的 macOS 机器，产物同样是未签名 IPA。
+#
+# 用它的原因：GitHub 托管的 macOS 机器在部分时段分不到（2026-12 实测
+# xcode-27 和 macos-26 两个池子都排满），而编译这一步没有别的替代。
+workflows:
+  ios-unsigned:
+    name: iOS unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      flutter: 3.47.7
+      xcode: latest
+      vars:
+        # 引擎框架的临时目录，别丢进仓库目录，免得被打进产物。
+        DSH_IOS_ENGINE_WORK: $CM_BUILD_DIR/../engine-work
+    scripts:
+      - name: Show the toolchain
+        script: |
+          set -e
+          sw_vers
+          xcodebuild -version
+          flutter --version
+          python3 --version
+      - name: Resolve dependencies
+        script: |
+          set -e
+          python3 app/tool/l10n_merge.py --no-gen
+          cd app
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+      - name: Prepare the engine
+        script: |
+          set -e
+          bash tooling/ios/prepare-engine.sh
+          ls -la app/ios/Engine
+      - name: Compile for a device, unsigned
+        script: |
+          set -e
+          cd app
+          bash ../tooling/ios/build.sh --release --no-codesign
+      - name: Pack the unsigned app
+        script: |
+          set -e
+          app="app/build/ios/iphoneos/Runner.app"
+          test -d "$app"
+          # 引擎框架缺了也能装，但 Bot 在本地跑不起来，所以打之前先看一眼。
+          ls "$app/Frameworks"
+          rm -rf /tmp/ipa && mkdir -p /tmp/ipa/Payload
+          cp -R "$app" /tmp/ipa/Payload/
+          (cd /tmp/ipa && /usr/bin/ditto -c -k --keepParent Payload "$CM_BUILD_DIR/DSH-Go-unsigned.ipa")
+          ls -la "$CM_BUILD_DIR/DSH-Go-unsigned.ipa"
+    artifacts:
+      - DSH-Go-unsigned.ipa
