@@ -315,7 +315,8 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
   private var reported: Int64 = 0
   private var dead = Set<Int>()
   private var next = 0
-  private var pending = 0
+  private var currentTask = -1
+  private var currentSource = -1
   private var stalled = 0
   private var requests = 0
   private var receiver: ((Result<Void, Error>) -> Void)?
@@ -376,7 +377,6 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
         if self.requests >= Self.budget { return .gave }
         guard let index = self.pick() else { return .gave }
         self.requests += 1
-        self.pending = index
         return .fetch(index)
       }
       switch step {
@@ -428,6 +428,10 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
         queue.sync {
+          // 每个请求认自己的号：上一个请求被取消以后，它的回包可能晚到，
+          // 不能让它把这一轮的源记成坏的，也不能把它的数据写进文件。
+          self.currentTask = task.taskIdentifier
+          self.currentSource = index
           self.receiver = { result in continuation.resume(with: result) }
           task.resume()
         }
@@ -460,6 +464,10 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                   completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
     queue.sync {
+      guard dataTask.taskIdentifier == self.currentTask else {
+        completionHandler(.cancel)
+        return
+      }
       guard let http = response as? HTTPURLResponse else {
         self.finish(.failure(IOSPhoneDDIError.unavailable))
         completionHandler(.cancel)
@@ -488,7 +496,7 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
         completionHandler(.allow)
       case 416:
         // 这个源对这个文件给出的总长和目录里的对不上，别再问它了。
-        self.dead.insert(self.pending)
+        self.dead.insert(self.currentSource)
         self.finish(.failure(IOSPhoneDDIError.unavailable))
         completionHandler(.cancel)
       default:
@@ -500,6 +508,7 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     queue.sync {
+      guard dataTask.taskIdentifier == self.currentTask else { return }
       guard self.receiver != nil, !data.isEmpty else { return }
       guard self.offset + Int64(data.count) <= self.asset.bytes else {
         self.finish(.failure(IOSPhoneDDIError.integrity))
@@ -522,6 +531,7 @@ private final class IOSPhoneDDITransfer: NSObject, @unchecked Sendable, URLSessi
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     queue.sync {
+      guard task.taskIdentifier == self.currentTask else { return }
       guard let error else {
         self.finish(.success(()))
         return
