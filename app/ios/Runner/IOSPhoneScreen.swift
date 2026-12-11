@@ -424,11 +424,15 @@ final class IOSPhoneScreen {
 
     var changed = [UInt8](repeating: 0, count: count)
     var changedCount = 0
+    // Status bar, Dynamic Island and our own Live Activity animate while a phone-control
+    // task runs. They are not app content; comparing those rows would reject every tap.
+    let chromeRows = Int(Double(height) * 0.07) * width
     let withinBudget = reference.pixels.withUnsafeBytes { oldRaw -> Bool in
       pixels.withUnsafeBytes { newRaw -> Bool in
         let old = oldRaw.bindMemory(to: UInt8.self)
         let new = newRaw.bindMemory(to: UInt8.self)
         for index in 0..<count {
+          if index < chromeRows { continue }
           let base = index * 4
           if old[base] != new[base] || old[base + 1] != new[base + 1]
             || old[base + 2] != new[base + 2] || old[base + 3] != new[base + 3] {
@@ -439,7 +443,9 @@ final class IOSPhoneScreen {
         return true
       }
     }
-    guard withinBudget, changedCount > 0 else { return false }
+    guard withinBudget else { return false }
+    // Only the ignored top band changed: app content is identical, the observation still holds.
+    if changedCount == 0 { return true }
     let w = CGFloat(width), h = CGFloat(height)
     let textRegions = (reference.texts + texts).compactMap { item -> CGRect? in
       guard item.confidence.isFinite, item.confidence >= 0.2, let box = topLeft(item.bounds) else { return nil }
