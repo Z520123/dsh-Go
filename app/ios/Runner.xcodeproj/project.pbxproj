@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A0D5C00000000000000000B1 /* InProcess.m in Sources */ = {isa = PBXBuildFile; fileRef = A0D5C00000000000000000A2 /* InProcess.m */; };
+		A0D5C00000000000000000B2 /* RecoveredNative.m in Sources */ = {isa = PBXBuildFile; fileRef = A0D5C00000000000000000A4 /* RecoveredNative.m */; };
 		E4C7A1D9085B4F23A671C202 /* IOSBackgroundProtection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C7A1D9085B4F23A671C201 /* IOSBackgroundProtection.swift */; };
 		A08400000000000000000002 /* UnicodeData-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A08400000000000000000001 /* UnicodeData-LICENSE.txt */; };
 		D55000000000000000000601 /* IOSAudioSessionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D55000000000000000000600 /* IOSAudioSessionCoordinator.swift */; };
@@ -178,6 +180,11 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A0D5C00000000000000000A1 /* InProcess.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = InProcess.h; sourceTree = "<group>"; };
+		A0D5C00000000000000000A2 /* InProcess.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = InProcess.m; sourceTree = "<group>"; };
+		A0D5C00000000000000000A3 /* RecoveredNative.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RecoveredNative.h; sourceTree = "<group>"; };
+		A0D5C00000000000000000A4 /* RecoveredNative.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RecoveredNative.m; sourceTree = "<group>"; };
+		A0D5C00000000000000000A5 /* DuoDisplayMatch.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DuoDisplayMatch.h; sourceTree = "<group>"; };
 		E4C7A1D9085B4F23A671C201 /* IOSBackgroundProtection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSBackgroundProtection.swift; sourceTree = "<group>"; };
 		A08400000000000000000001 /* UnicodeData-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "UnicodeData-LICENSE.txt"; sourceTree = "<group>"; };
 		D55000000000000000000600 /* IOSAudioSessionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAudioSessionCoordinator.swift; sourceTree = "<group>"; };
@@ -489,6 +496,11 @@
 				D5480000000000000000B00E /* Runner.entitlements */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
+				A0D5C00000000000000000A1 /* InProcess.h */,
+				A0D5C00000000000000000A2 /* InProcess.m */,
+				A0D5C00000000000000000A3 /* RecoveredNative.h */,
+				A0D5C00000000000000000A4 /* RecoveredNative.m */,
+				A0D5C00000000000000000A5 /* DuoDisplayMatch.h */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -806,6 +818,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A0D5C00000000000000000B1 /* InProcess.m in Sources */,
+				A0D5C00000000000000000B2 /* RecoveredNative.m in Sources */,
 				D55100000000000000000013,
 				D55100000000000000000011,
 				D55300000000000000000011 /* LiveActivityShared.swift in Sources */,
