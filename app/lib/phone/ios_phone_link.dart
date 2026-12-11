@@ -25,6 +25,7 @@ final class PhoneLinkStatus {
   const PhoneLinkStatus({
     this.enabled = false,
     this.xctestEnabled = false,
+    this.inProcessEnabled = false,
     this.buildAvailable = false,
     this.pairingPresent = false,
     this.storage = PhoneLinkStorage.none,
@@ -53,6 +54,9 @@ final class PhoneLinkStatus {
 
   /// The XCTest enhancement, a separate switch.
   final bool xctestEnabled;
+
+  /// In-process automation: the app opens the automation session itself.
+  final bool inProcessEnabled;
 
   /// This build has the native side and the phone runs iOS 17 or later. Not a connection.
   final bool buildAvailable;
@@ -119,6 +123,7 @@ final class PhoneLinkStatus {
     return PhoneLinkStatus(
       enabled: map['enabled'] == true,
       xctestEnabled: map['xctestEnabled'] == true,
+      inProcessEnabled: map['inProcessEnabled'] == true,
       buildAvailable: map['buildAvailable'] == true,
       pairingPresent: pairing['present'] == true,
       storage: PhoneLinkStorage.values.asNameMap()[pairing['storage']] ?? PhoneLinkStorage.unknown,
@@ -166,6 +171,7 @@ abstract interface class PhoneLinkApi {
   Future<PhoneLinkResult> clearPairing();
   Future<PhoneLinkResult> setEnabled(bool enabled);
   Future<PhoneLinkResult> setXCTestEnabled(bool enabled);
+  Future<PhoneLinkResult> setInProcessEnabled(bool enabled);
   Future<PhoneLinkResult> checkConnection();
   Future<PhoneLinkResult> mountDDI();
   Future<PhoneLinkResult> cancelPreparation();
@@ -211,6 +217,10 @@ final class PhoneLinkChannel implements PhoneLinkApi {
   Future<PhoneLinkResult> setEnabled(bool enabled) => _call('setEnabled', {'enabled': enabled});
   @override
   Future<PhoneLinkResult> setXCTestEnabled(bool enabled) => _call('setXCTestEnabled', {'enabled': enabled});
+
+  @override
+  Future<PhoneLinkResult> setInProcessEnabled(bool enabled) =>
+      _call('setInProcessEnabled', {'enabled': enabled});
   @override
   Future<PhoneLinkResult> checkConnection() => _call('checkConnection');
   @override

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A0D5C00000000000000000C2 /* IOSPhoneInProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0D5C00000000000000000C1 /* IOSPhoneInProcess.swift */; };
 		A0D5C00000000000000000B1 /* InProcess.m in Sources */ = {isa = PBXBuildFile; fileRef = A0D5C00000000000000000A2 /* InProcess.m */; };
 		A0D5C00000000000000000B2 /* RecoveredNative.m in Sources */ = {isa = PBXBuildFile; fileRef = A0D5C00000000000000000A4 /* RecoveredNative.m */; };
 		E4C7A1D9085B4F23A671C202 /* IOSBackgroundProtection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C7A1D9085B4F23A671C201 /* IOSBackgroundProtection.swift */; };
@@ -180,6 +181,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A0D5C00000000000000000C1 /* IOSPhoneInProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPhoneInProcess.swift; sourceTree = "<group>"; };
 		A0D5C00000000000000000A1 /* InProcess.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = InProcess.h; sourceTree = "<group>"; };
 		A0D5C00000000000000000A2 /* InProcess.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = InProcess.m; sourceTree = "<group>"; };
 		A0D5C00000000000000000A3 /* RecoveredNative.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RecoveredNative.h; sourceTree = "<group>"; };
@@ -501,6 +503,7 @@
 				A0D5C00000000000000000A3 /* RecoveredNative.h */,
 				A0D5C00000000000000000A4 /* RecoveredNative.m */,
 				A0D5C00000000000000000A5 /* DuoDisplayMatch.h */,
+				A0D5C00000000000000000C1 /* IOSPhoneInProcess.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -820,6 +823,7 @@
 			files = (
 				A0D5C00000000000000000B1 /* InProcess.m in Sources */,
 				A0D5C00000000000000000B2 /* RecoveredNative.m in Sources */,
+				A0D5C00000000000000000C2 /* IOSPhoneInProcess.swift in Sources */,
 				D55100000000000000000013,
 				D55100000000000000000011,
 				D55300000000000000000011 /* LiveActivityShared.swift in Sources */,

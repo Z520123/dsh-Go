@@ -16,7 +16,7 @@ final phoneLinkApiProvider = Provider<PhoneLinkApi?>(
 );
 
 /// A setup step the page can start.
-enum PhoneLinkStep { importPairing, migratePairing, clearPairing, enable, disable, xctestOn, xctestOff, check, mount }
+enum PhoneLinkStep { importPairing, migratePairing, clearPairing, enable, disable, xctestOn, xctestOff, inProcessOn, inProcessOff, check, mount }
 
 class PhoneLinkView {
   const PhoneLinkView({this.status, this.failure, this.failedStep, this.checked = false});
@@ -79,6 +79,8 @@ class PhoneLinkController extends Notifier<PhoneLinkView> {
         PhoneLinkStep.disable => api.setEnabled(false),
         PhoneLinkStep.xctestOn => api.setXCTestEnabled(true),
         PhoneLinkStep.xctestOff => api.setXCTestEnabled(false),
+        PhoneLinkStep.inProcessOn => api.setInProcessEnabled(true),
+        PhoneLinkStep.inProcessOff => api.setInProcessEnabled(false),
         PhoneLinkStep.check => api.checkConnection(),
         PhoneLinkStep.mount => api.mountDDI(),
       };

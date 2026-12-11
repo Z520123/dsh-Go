@@ -101,7 +101,11 @@ class PhoneLinkSection extends ConsumerWidget {
     void run(PhoneLinkStep step) => unawaited(link.run(step));
 
     if (!status.buildAvailable) {
-      return ListPageCard(
+      final inProcessFailure =
+        view.failure != null && {PhoneLinkStep.inProcessOn, PhoneLinkStep.inProcessOff}.contains(view.failedStep)
+        ? phoneLinkFailureText(l10n, view.failure!)
+        : null;
+    return ListPageCard(
         title: l10n.iosPhoneLinkTitle,
         children: [ListPageRow(icon: AppIcons.unsupported, title: l10n.iosPhoneLinkUnavailable, subtitleMaxLines: 2)],
       );
@@ -271,6 +275,23 @@ class PhoneLinkExtrasSection extends ConsumerWidget {
             subtitle: l10n.phoneIosServiceHint,
             subtitleMaxLines: 4,
           ),
+        ListPageRow(
+          icon: AppIcons.phoneControl,
+          title: '应用内自动化（实验）',
+          subtitle: inProcessFailure ??
+              '由 App 自己开启系统自动化会话，不用装 PhoneRunner；读屏走系统辅助功能，能拿到真正的元素树。首次启用需在系统弹窗里确认。',
+          subtitleMaxLines: 4,
+          trailing: Switch.adaptive(
+            value: status.inProcessEnabled,
+            onChanged: feelToggle(
+              busy
+                  ? null
+                  : (on) => unawaited(
+                      link.run(on ? PhoneLinkStep.inProcessOn : PhoneLinkStep.inProcessOff),
+                    ),
+            ),
+          ),
+        ),
         if (status.pairingPresent)
           ListPageRow(
             icon: AppIcons.delete,

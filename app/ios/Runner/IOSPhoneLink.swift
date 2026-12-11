@@ -32,6 +32,9 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
   var enabled: Bool { defaults.bool(forKey: "dsh.ios.phone.link.enabled") }
   var isPreparing: Bool { operationID != nil }
   var xctestEnabled: Bool { defaults.bool(forKey: "dsh.ios.phone.xctest.enabled") }
+  /// In-process automation: this app opens the XCTest daemon session itself, so no
+  /// runner has to be installed. Off unless chosen.
+  var inProcessEnabled: Bool { defaults.bool(forKey: "dsh.ios.phone.inprocess.enabled") }
   var appRoutes: [String: String] { defaults.dictionary(forKey: "dsh.ios.phone.app-routes") as? [String: String] ?? [:] }
   private var foreground: Bool {
     UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable
@@ -72,7 +75,8 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
     if #available(iOS 17.0, *) { available = core.isAvailable } else { available = false }
     return [
       "schema": 1, "enabled": enabled, "buildAvailable": available,
-      "defaultBackend": "coredevice", "xctestEnabled": xctestEnabled, "appRoutes": appRoutes,
+      "defaultBackend": "coredevice", "xctestEnabled": xctestEnabled,
+      "inProcessEnabled": inProcessEnabled, "appRoutes": appRoutes,
       "pairing": pairing.status(), "legacyPairingNeedsMigration": legacyPresent,
       "connection": core.state, "connected": core.isReady, "lastCheck": lastCheck,
       "ddiCache": cache.status(), "operationPending": operationID != nil, "progress": progress,
@@ -116,6 +120,7 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
       cancelOperation()
       defaults.set(false, forKey: "dsh.ios.phone.link.enabled")
       defaults.set(false, forKey: "dsh.ios.phone.xctest.enabled")
+      defaults.set(false, forKey: "dsh.ios.phone.inprocess.enabled")
       do {
         try pairing.revoke()
         try removeLegacy()
@@ -151,6 +156,21 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
           choices: [("enable", "启用增强"), ("cancel", "取消")])
         guard allowed == "enable", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
         self.invalidate(); self.defaults.set(true, forKey: "dsh.ios.phone.xctest.enabled")
+        return self.answer(true)
+      }
+    case "setInProcessEnabled":
+      guard let value = args["enabled"] as? Bool else { reply(answer(false, code: "ERR_PHONE_ARGUMENTS")); return }
+      if !value {
+        defaults.set(false, forKey: "dsh.ios.phone.inprocess.enabled")
+        cancelOperation(); invalidate(); reply(answer(true)); emit(); return
+      }
+      begin(reply) { [weak self] id in
+        guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
+        let allowed = await self.ask(title: "启用应用内自动化？",
+          message: "由 DSH Go 自己开启系统自动化会话，不需要另外安装 PhoneRunner；元素树来自系统辅助功能，比只认文字更准。首次启用时 iOS 会要求你确认，之后每次任务仍需批准。",
+          choices: [("enable", "启用"), ("cancel", "取消")])
+        guard allowed == "enable", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+        self.invalidate(); self.defaults.set(true, forKey: "dsh.ios.phone.inprocess.enabled")
         return self.answer(true)
       }
     case "setAppBackend":
