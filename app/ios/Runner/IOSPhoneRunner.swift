@@ -207,6 +207,30 @@ final class IOSPhoneRunner {
     }
     progress(.connecting)
 
+    if link.inProcessEnabled, !mustCore {
+      // The in-process session opens the XCTest daemon itself, so both other
+      // backends have to be down first; the same teardown barrier as XCTest.
+      coreActions.invalidate()
+      selfRunner.stop(ownerID: ownerID)
+      let stopDeadline = Date().addingTimeInterval(12)
+      while !selfRunner.mayUseMacFallback, live(), Date() < stopDeadline {
+        do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      }
+      guard live(), consent.isGranted else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      guard selfRunner.mayUseMacFallback else { return .failure(IOSPhoneSelfRunnerError.faulted.message) }
+      let inProcess = IOSPhoneInProcess.shared
+      guard inProcess.developerFrameworksAvailable else {
+        return .failure("这台设备上加载不到开发者框架，应用内自动化用不了。可以在设置里关掉它，改用开发者连接。")
+      }
+      do { _ = try await inProcess.prepare() }
+      catch { return .failure("应用内自动化没有开启：\(error)。系统弹窗出现时要允许，之后再发起。") }
+      guard live(), consent.isGranted else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      progress(.executing)
+      // The numbering is this backend's own; it is still a valid observation.
+      lastRoute = .coredevice
+      return await runInProcess(plan, request: request, current: live)
+    }
+
     if !chooseXCTest, link.enabled {
       // A new backend cannot race an owner whose teardown is still unknown.
       selfRunner.stop(ownerID: ownerID)
@@ -456,6 +480,86 @@ final class IOSPhoneRunner {
 
   /// The user does something themselves, likely in another app, and comes back to say they did.
   /// A notification is how they find out when DSH Go isn't in front. Tapping it only opens the app.
+  /// One action through the in-process session. Points come from the same
+  /// accessibility read that produced the element numbering, never from OCR.
+  private func runInProcess(_ plan: IOSPhoneOperation, request: IOSPhoneRequest,
+                            current: @escaping () -> Bool) async -> IOSPhoneOutcome {
+    let inProcess = IOSPhoneInProcess.shared
+    do {
+      switch plan.method {
+      case .screen:
+        let elements = try await inProcess.snapshot()
+        let front = (try? await inProcess.frontApp()) ?? [:]
+        var lines: [String] = []
+        lines.append("应用：" + ((front["bundleId"] as? String) ?? "未知"))
+        lines.append("元素：" + String(elements.count) + "（编号只在本次观察内有效）")
+        for (index, element) in elements.prefix(200).enumerated() {
+          let name = element.label.isEmpty ? element.value : element.label
+          if name.isEmpty, element.identifier.isEmpty { continue }
+          lines.append("[" + String(index + 1) + "] " + element.type + " " + name)
+        }
+        var image: Data?
+        if plan.wantsImage { image = try? await inProcess.screenshot() }
+        return IOSPhoneOutcome(text: lines.joined(separator: "\n"), isError: false, image: image)
+      case .tap, .tapXY:
+        let point: CGPoint
+        if plan.method == .tap {
+          guard let id = plan.parameters["id"] as? Int, let element = inProcess.element(id) else {
+            return .failure("这个编号不在本次观察里。先调用 screen 重新读一遍，不要猜编号。")
+          }
+          point = CGPoint(x: element.frame.midX, y: element.frame.midY)
+        } else {
+          guard let x = plan.parameters["x"] as? Int, let y = plan.parameters["y"] as? Int else {
+            return .failure("坐标无效，没有点击。")
+          }
+          point = CGPoint(x: CGFloat(x), y: CGFloat(y))
+        }
+        _ = try await inProcess.tap(x: Double(point.x), y: Double(point.y))
+        return IOSPhoneOutcome(text: "已点击 (" + String(Int(point.x)) + ", " + String(Int(point.y)) + ")。",
+                               isError: false, image: nil)
+      case .type:
+        guard let text = plan.parameters["text"] as? String else { return .failure("没有要输入的文本。") }
+        if let id = plan.parameters["id"] as? Int, let element = inProcess.element(id) {
+          _ = try await inProcess.tap(x: Double(element.frame.midX), y: Double(element.frame.midY))
+        }
+        _ = try await inProcess.type(text)
+        return IOSPhoneOutcome(text: "已输入 " + String(text.count) + " 个字符。", isError: false, image: nil)
+      case .scroll:
+        guard let direction = plan.parameters["direction"] as? String else { return .failure("滚动方向无效。") }
+        let bounds = UIScreen.main.bounds
+        let cx = bounds.midX, cy = bounds.midY, d = bounds.height * 0.3
+        let from: CGPoint
+        let to: CGPoint
+        switch direction {
+        case "down": from = CGPoint(x: cx, y: cy + d); to = CGPoint(x: cx, y: cy - d)
+        case "up": from = CGPoint(x: cx, y: cy - d); to = CGPoint(x: cx, y: cy + d)
+        case "right": from = CGPoint(x: cx + d, y: cy); to = CGPoint(x: cx - d, y: cy)
+        default: from = CGPoint(x: cx - d, y: cy); to = CGPoint(x: cx + d, y: cy)
+        }
+        _ = try await inProcess.drag(points: [(Double(from.x), Double(from.y), 0),
+                                              (Double(to.x), Double(to.y), 0.25)])
+        return IOSPhoneOutcome(text: "已滑动 " + direction + "。", isError: false, image: nil)
+      case .open:
+        guard let app = plan.parameters["app"] as? String,
+              let bundle = PhoneRunnerAppCatalog.bundleID(for: app) else {
+          return .failure("找不到这个应用的包名，没有打开。")
+        }
+        if let reason = try await inProcess.app(bundle, action: "launch") {
+          return .failure("打开失败：" + reason)
+        }
+        return IOSPhoneOutcome(text: "已打开 " + app + "。", isError: false, image: nil)
+      case .key:
+        guard let key = plan.parameters["key"] as? String else { return .failure("没有指定按键。") }
+        if let reason = try await inProcess.press("home") { return .failure("按键失败：" + reason) }
+        return IOSPhoneOutcome(text: "已按下 " + key + "。", isError: false, image: nil)
+      case .apps, .collect:
+        return .failure("应用内自动化还不支持这个动作；请改用开发者连接。")
+      }
+    } catch {
+      return .failure("应用内自动化：" + String(describing: error))
+    }
+  }
+
   private func handOver(_ request: IOSPhoneRequest) async -> IOSPhoneOutcome {
     let reason = request.action.text ?? ""
     if UIApplication.shared.applicationState != .active {

@@ -32,6 +32,9 @@ final class IOSPhoneInProcess {
   }
 
   private let queue = DispatchQueue(label: "dsh.phone.inprocess", qos: .userInitiated)
+  private let elementsLock = NSLock()
+  /// The elements of the latest snapshot, numbered 1... in the order they were read.
+  private var lastElements: [Element] = []
   private let stateLock = NSLock()
   private var prepared = false
 
@@ -107,6 +110,22 @@ final class IOSPhoneInProcess {
 
   // MARK: - Reading the screen
 
+  /// The element a `tap(id)` / `type(id)` refers to: the same numbering the last
+  /// `screen` reported. Nil when there was no snapshot or the id is out of range.
+  func element(_ id: Int) -> Element? {
+    elementsLock.lock()
+    defer { elementsLock.unlock() }
+    guard id >= 1, id <= lastElements.count else { return nil }
+    return lastElements[id - 1]
+  }
+
+  var elementCount: Int {
+    elementsLock.lock()
+    defer { elementsLock.unlock() }
+    return lastElements.count
+  }
+
+
   /// The real accessibility tree, flattened. `maxDepth`/`maxChildren` bound the walk the
   /// way WebDriverAgent's snapshot settings do; 0 means no bound beyond the AX server's.
   func snapshot(maxDepth: Int = 0, maxChildren: Int = 0) async throws -> [Element] {
@@ -117,7 +136,7 @@ final class IOSPhoneInProcess {
       if nodes.isEmpty, let code {
         throw Failure.refused(code: code as String, detail: nil)
       }
-      return nodes.map { node in
+      let mapped: [Element] = nodes.map { node -> Element in
         Element(type: node.type,
                 label: node.label ?? "",
                 value: node.value ?? "",
@@ -128,6 +147,10 @@ final class IOSPhoneInProcess {
                 enabled: node.enabled,
                 selected: node.selected)
       }
+      self.elementsLock.lock()
+      self.lastElements = mapped
+      self.elementsLock.unlock()
+      return mapped
     }
   }
 
@@ -141,6 +164,16 @@ final class IOSPhoneInProcess {
         throw Failure.refused(code: (code as String?) ?? "snapshot_failed", detail: nil)
       }
       return xml
+    }
+  }
+
+  /// A picture of the screen, JPEG through XCTest's quality API where it exists.
+  func screenshot() async throws -> Data? {
+    try await run {
+      var code: NSString?
+      let data = PKInProcess.shared().screenshot(&code, refreshViewport: true)
+      if data == nil, let code { throw Failure.refused(code: code as String, detail: nil) }
+      return data
     }
   }
 
