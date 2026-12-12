@@ -432,9 +432,15 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
     value.utf8.count <= 255 && value.range(of: #"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) != nil
   }
   private func safeCode(_ error: Error) -> String {
-    (error as? IOSPhonePairingError)?.code ?? (error as? IOSPhoneDDIError)?.rawValue
-      ?? (error as? IOSPhoneClipboardError)?.rawValue
-      ?? (error as? IOSPhonePairingReadError)?.rawValue ?? "ERR_PHONE_CONFIGURATION"
+    if let e = error as? IOSPhonePairingError { return e.code }
+    if let e = error as? IOSPhoneDDIError { return e.rawValue }
+    if let e = error as? IOSPhoneClipboardError { return e.rawValue }
+    if let e = error as? IOSPhonePairingReadError { return e.rawValue }
+    // 未知错误（URLSession 的 NSError 等）别吞成一句「配置错误」，把真实原因
+    // 拼进 code，让界面通过「没有完成（{code}）」显示出来，方便定位。
+    let ns = error as NSError
+    let desc = ns.localizedDescription.isEmpty ? "\(ns.domain)#\(ns.code)" : ns.localizedDescription
+    return "ERR_PHONE_CONFIGURATION:\(desc)"
   }
   private func answer(_ ok: Bool, code: String = "OK", detail: String? = nil) -> [String: Any] {
     var value: [String: Any] = ["ok": ok, "code": code, "status": status()]

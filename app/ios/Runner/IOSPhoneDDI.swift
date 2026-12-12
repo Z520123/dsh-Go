@@ -428,7 +428,10 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
       request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
       request.timeoutInterval = 60
       do {
-        let (bytes, response) = try await session.bytes(for: request)
+        // 用 data(for:) 而不是 bytes(for:)：项目里其余网络请求都用 data(for:)，
+        // bytes(for:) 是 iOS 15 流式 API，忽略 request.timeoutInterval、对
+        // Accept-Encoding 头行为异常，第一次调用就可能抛错，正是「0字节瞬间失败」。
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
           throw IOSPhoneDDIError.unavailable
         }
@@ -452,28 +455,13 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
         if http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased().contains("gzip") == true {
           throw IOSPhoneDDIError.unavailable
         }
-        // 一块一块地收：收到就写，断在哪算哪。
-        var buffer = Data()
-        buffer.reserveCapacity(64 * 1024)
-        for try await byte in bytes {
-          buffer.append(byte)
-          if buffer.count >= 64 * 1024 {
-            guard offset + Int64(buffer.count) <= asset.bytes else {
-              throw IOSPhoneDDIError.integrity
-            }
-            try Self.append(buffer, to: file)
-            offset += Int64(buffer.count)
-            buffer.removeAll(keepingCapacity: true)
-            progress(offset)
-          }
+        // 段太大（服务器把整份都发回来了）时，只取还缺的部分，别超写。
+        guard offset + Int64(data.count) <= asset.bytes else {
+          throw IOSPhoneDDIError.integrity
         }
-        // 收尾：把最后不足一块的那些也写掉。
-        if !buffer.isEmpty {
-          guard offset + Int64(buffer.count) <= asset.bytes else {
-            throw IOSPhoneDDIError.integrity
-          }
-          try Self.append(buffer, to: file)
-          offset += Int64(buffer.count)
+        if !data.isEmpty {
+          try Self.append(data, to: file)
+          offset += Int64(data.count)
           progress(offset)
         }
         // 收完了就到头了；没到说明这条流断在半路，回去再要。
