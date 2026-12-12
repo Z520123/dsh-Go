@@ -321,8 +321,10 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
       if host.isPairing { host.cancel() }
     }
     // 这一轮操作被取消（切后台、用户点了别的）：配对一起停掉。
+    // 不能用「还在配对」当循环条件：那一瞬间 pair 可能还没走到 start，
+    // 循环会立刻退出，之后就没人盯着取消了。
     let watch = Task { @MainActor in
-      while host.isPairing {
+      while true {
         if !self.current(ownerID) { host.cancel(); return }
         try? await Task.sleep(nanoseconds: 500_000_000)
       }

@@ -196,14 +196,14 @@ final class IOSPhonePairHost: NSObject {
 }
 
 extension IOSPhonePairHost: NetServiceDelegate {
-  nonisolated func netServiceDidPublish(_ sender: NetService) {
+  func netServiceDidPublish(_ sender: NetService) {
     Task { @MainActor in
       self.stage = .advertising
       self.detail = "已广播，去「设置 › 蓝牙与网络 › 本机配对」里找 DSH Go"
     }
   }
 
-  nonisolated func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
+  func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
     // 广播失败多半是本地网络权限没给：这一条要让人知道，不然界面上会一直等。
     let why = "广播失败，检查「设置 › 隐私与安全性 › 本地网络」里有没有允许 DSH Go：\(errorDict)"
     Task { @MainActor in
