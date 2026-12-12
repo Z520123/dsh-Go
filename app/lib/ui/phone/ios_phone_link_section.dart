@@ -184,17 +184,17 @@ class PhoneLinkSection extends ConsumerWidget {
         ),
         // 配对进行中：把六位数字显示出来，并让用户能取消。
         if (pairing != null) ...[
-          if (pairing.pin.isNotEmpty)
+          if (pairing.pairPin.isNotEmpty)
             ListPageRow(
               icon: AppIcons.apiKey,
               title: l10n.iosPhoneLinkPairPin,
-              subtitle: pairing.pin,
+              subtitle: pairing.pairPin,
             ),
-          if (pairing.detail.isNotEmpty)
+          if (pairing.pairDetail.isNotEmpty)
             ListPageRow(
               icon: AppIcons.info,
               title: l10n.iosPhoneLinkPairStage,
-              subtitle: pairing.detail,
+              subtitle: pairing.pairDetail,
               subtitleMaxLines: 3,
             ),
           ListPageRow(

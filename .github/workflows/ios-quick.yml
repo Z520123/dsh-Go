@@ -56,7 +56,12 @@ jobs:
             -configuration Release -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             -destination 'generic/platform=iOS' \
-            build 2>&1 | tee /tmp/xcode.log | tail -60
+            build 2>&1 | tee /tmp/xcode.log > /dev/null
+          # 失败的是 Flutter 自己的 xcode_backend.sh，真正的 Dart 报错在它前面。
+          echo "=== Run Script 阶段前后的输出 ==="
+          grep -n -A40 -B5 'Run Script\|Target dart2js failed\|Error: \|Target kernel_snapshot' /tmp/xcode.log | head -80 || true
+          echo "=== 日志尾巴 80 行 ==="
+          tail -80 /tmp/xcode.log
           echo "=== 带文件和行列号的错误 ==="
           grep -E ':[0-9]+:[0-9]+: (error|warning):' /tmp/xcode.log | head -40 || true
           echo "=== 所有 error 行 ==="
