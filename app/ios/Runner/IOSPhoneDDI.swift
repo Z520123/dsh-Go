@@ -342,7 +342,9 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCredentialStorage = nil
-    config.httpAdditionalHeaders = ["Accept-Encoding": "identity"]
+    // 注意：Accept-Encoding 不能放在 httpAdditionalHeaders 里——URLSession 会忽略它、
+    // 自己发 gzip，导致文本文件（BuildManifest.plist）被压缩、总长错报成压缩后的
+    // 大小，续传就永远 416。要禁止压缩必须在每个请求上单独设，见 download()。
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
     config.timeoutIntervalForRequest = 45
     config.timeoutIntervalForResource = 900
@@ -420,6 +422,10 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
       // 从磁盘上已经有的位置开始要，一路到底：让服务器一直发，
       // 由我们自己决定什么时候停，而不是每 256 KB 重新握一次手。
       request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+      // 关键：禁止压缩。URLSession 对 request 级的 Accept-Encoding 会尊重，
+      // 但对 session.httpAdditionalHeaders 里的同一头会无视、自己加 gzip。
+      // 一旦服务器把 .plist 压成 gzip，总长就错报，续传永远 416。
+      request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
       request.timeoutInterval = 60
       do {
         let (bytes, response) = try await session.bytes(for: request)
@@ -439,6 +445,11 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
         // 不能清零重来——那样会把别的源已经下好的字节抹掉，进度就永远在
         // 「刚下几百 K 就被清零」里打转。直接当失败，换下一个源。
         guard http.statusCode == 206 else {
+          throw IOSPhoneDDIError.unavailable
+        }
+        // 兜底：如果服务器还是压了 gzip（Content-Encoding: gzip），总长会错报。
+        // 这时即使拿到 206 也不可信，直接当失败换源，别把压缩字节写进磁盘。
+        if http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased().contains("gzip") == true {
           throw IOSPhoneDDIError.unavailable
         }
         // 一块一块地收：收到就写，断在哪算哪。
