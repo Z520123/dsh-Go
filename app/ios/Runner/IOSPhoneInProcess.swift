@@ -159,7 +159,7 @@ final class IOSPhoneInProcess {
     try await run {
       var code: NSString?
       let xml = PKInProcess.shared().sourceXML(
-        nil, focused: nil, maxDepth: maxDepth, maxChildren: maxChildren, code: &code)
+        nil, maxDepth: maxDepth, maxChildren: maxChildren, code: &code)
       guard let xml else {
         throw Failure.refused(code: (code as String?) ?? "snapshot_failed", detail: nil)
       }
@@ -187,7 +187,7 @@ final class IOSPhoneInProcess {
   }
 
   private func check(_ outcome: PKOutcome) throws -> [String: Any] {
-    if outcome.delivery == PKDeliveryNotSent {
+    if outcome.delivery == PKDelivery.notSent {
       throw Failure.refused(code: outcome.code ?? "not_sent", detail: outcome.detail)
     }
     return ["delivery": outcome.delivery.rawValue,
@@ -200,7 +200,7 @@ final class IOSPhoneInProcess {
   func tap(x: Double, y: Double, timeout: Double = 10) async throws -> [String: Any] {
     try await run {
       let point = PKTouchPoint.at(CGPoint(x: x, y: y), offset: 0)
-      return try check(PKInProcess.shared().touch([[point]], timeout: timeout))
+      return try self.check(PKInProcess.shared().touch([[point]], timeout: timeout))
     }
   }
 
@@ -208,7 +208,7 @@ final class IOSPhoneInProcess {
   func drag(points: [(x: Double, y: Double, offset: Double)], timeout: Double = 10) async throws -> [String: Any] {
     try await run {
       let path = points.map { PKTouchPoint.at(CGPoint(x: $0.x, y: $0.y), offset: $0.offset) }
-      return try check(PKInProcess.shared().touch([path], timeout: timeout))
+      return try self.check(PKInProcess.shared().touch([path], timeout: timeout))
     }
   }
 
@@ -218,7 +218,7 @@ final class IOSPhoneInProcess {
       let outcome = speed > 0
         ? PKInProcess.shared().type(text, typingSpeed: UInt(speed), timeout: timeout)
         : PKInProcess.shared().type(text, timeout: timeout)
-      return try check(outcome)
+      return try self.check(outcome)
     }
   }
 
