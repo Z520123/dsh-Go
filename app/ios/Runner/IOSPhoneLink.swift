@@ -314,25 +314,18 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
     case cancelled
   }
 
-  /// 起一次本机配对并等结果。超时和取消都算失败的一种。
-  /// Rust 那边的配对最长十分钟，这里用同样的上限兜住。
+  /// 起一次本机配对并等结果。
+  /// 取消、超时都由 IOSPhonePairHost 自己兜住，这里只等一下。
   private func runPairing(ownerID: UUID) async -> PairOutcome {
     let host = IOSPhonePairHost.shared
-    // 十分钟上限：到点没结果就当取消，别让界面一直转。
-    let timeout = Task { @MainActor in
-      try? await Task.sleep(nanoseconds: 10 * 60 * 1_000_000_000)
-      if host.isPairing { host.cancel() }
-    }
     // 这一轮操作被取消（切后台、用户点了别的）：配对一起停掉。
-    // 不能用「还在配对」当循环条件：那一瞬间 pair 可能还没走到 start，
-    // 循环会立刻退出，之后就没人盯着取消了。
     let watch = Task { @MainActor in
       while true {
         if !self.current(ownerID) { host.cancel(); return }
         try? await Task.sleep(nanoseconds: 500_000_000)
       }
     }
-    defer { timeout.cancel(); watch.cancel() }
+    defer { watch.cancel() }
     switch await host.pair(hostName: "DSH Go") {
     case .success(let record): return .paired(record)
     case .failure(let why):

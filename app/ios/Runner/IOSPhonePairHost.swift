@@ -33,8 +33,9 @@ final class IOSPhonePairHost: NSObject {
   private(set) var detail = ""
   private(set) var pin = ""
 
-  /// 正在等待的那一次配对。同一时刻只有一个。
-  private var waiting: CheckedContinuation<Result<Data, String>, Never>?
+  /// 这一次配对的最终结果。没结果时是 nil，收尾时写进来。
+  /// 不用续体：续体带 @Sendable 约束，在 @MainActor 的类里写主线程属性会触发并发报错。
+  private var outcome: Result<Data, String>?
   /// Rust 那边的配对编号，取消时要用。
   private var pairID: UInt64 = 0
   /// 广播出去的 Bonjour 服务。
@@ -54,11 +55,24 @@ final class IOSPhonePairHost: NSObject {
   /// 只在 `waiting` 空着时能起：同一时刻只允许一个配对，这是 Rust 那边的限制，
   /// 也是 iOS 那边的事实（一次只连一个主机）。
   func pair(hostName: String) async -> Result<Data, String> {
-    guard waiting == nil else { return .failure("已经有一个配对在进行") }
-    return await withCheckedContinuation { continuation in
-      waiting = continuation
-      start(hostName: hostName)
+    guard outcome == nil, pairID == 0 else { return .failure("已经有一个配对在进行") }
+    outcome = nil
+    start(hostName: hostName)
+    // 每半秒看一眼结果。配对是用户手动完成的，本来就要等几分钟，
+    // 这里轮询比续体省事，也不必和 @Sendable 较劲。
+    // 最多等十一分钟：Rust 那边十分钟会自己收，多留一分钟给收尾。
+    var waited = 0.0
+    while outcome == nil && waited < 660 {
+      try? await Task.sleep(nanoseconds: 500_000_000)
+      waited += 0.5
+      // 线程被取消（界面关掉、切后台）就别等了，顺手把 Rust 那边也停掉。
+      if Task.isCancelled, outcome == nil {
+        cancel()
+      }
     }
+    // 到点还没有结果就当取消，不能让调用方一直挂着。
+    if outcome == nil { cancel() }
+    return outcome ?? .failure("配对没有结果")
   }
 
   private func start(hostName: String) {
@@ -119,9 +133,8 @@ final class IOSPhonePairHost: NSObject {
       stage = .failed
       detail = why
     }
-    guard let continuation = waiting else { return }
-    waiting = nil
-    continuation.resume(returning: result)
+    // 结果只写一次：先到的那个说了算。
+    if outcome == nil { outcome = result }
   }
 
   /// Rust 发来的事件，在配对线程上：回到主线程再动状态。
