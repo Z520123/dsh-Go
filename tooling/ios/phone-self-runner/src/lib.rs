@@ -3,6 +3,7 @@
 //! The pinned idevice library owns RPPairing/DTX; this crate owns one native lifetime.
 mod ffi;
 mod pairing;
+mod pair_host;
 mod ddi;
 mod core_device;
 mod media;
@@ -355,6 +356,74 @@ pub extern "C" fn dsh_phone_xctest_stop(handle: u64) {
             let _ = entry.stop.send(true);
         }
     }
+}
+
+/// 本机配对事件回调：`event_json` 只在回调期间有效，要留就自己拷。
+type PairCallback = extern "C" fn(*const c_char);
+
+/// 配对专用的运行时。配对要长时间等用户在「设置」里输数字，
+/// 不能占着 XCTest/CoreDevice 那条已经有人在用的运行时。
+/// 单线程足够：一次只服务一个配对。
+fn pair_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("dsh-phone-pair")
+            .enable_all()
+            .build()
+            .expect("the pairing runtime")
+    })
+}
+
+/// 开始一次本机配对：让这台 iPhone 把自己当成可配对主机，由 App 自己发邀请。
+///
+/// `config_json`：`{"host_name": "DSH Go", "out_path": "...", "identity_path": "..."}`，
+/// 全 UTF-8、只在调用期间读。`out_path` 可省，省了配对文件只走事件回内存、不落盘。
+///
+/// 事件各自一段 JSON：`{"event":"advertise",...}` 要拿去 Bonjour 广播、
+/// `{"event":"pin","pin":"123456"}` 显示给用户、`{"event":"paired",...}` 或
+/// `{"event":"failed","detail":...,"code":...}` 收尾。
+///
+/// 返回这次配对的编号（取消时用）；>0 表示已开始。已经在配对时返回 0。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dsh_phone_pair_start(
+    config_json: *const c_char, callback: Option<PairCallback>,
+) -> u64 {
+    let cb = match callback {
+        Some(cb) => cb,
+        None => return 0,
+    };
+    if config_json.is_null() {
+        return 0;
+    }
+    let text = match unsafe { CStr::from_ptr(config_json) }.to_str() {
+        Ok(text) if !text.is_empty() && text.len() <= 16 * 1024 => text,
+        _ => return 0,
+    };
+    let value: serde_json::Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    let config = match pair_host::Config::from_json(&value) {
+        Some(config) => config,
+        None => return 0,
+    };
+    // 回调里发出去的那段 JSON 走 CString；配对事件里不会有非法字节。
+    let emit: pair_host::PairEvent = Box::new(move |event| {
+        if let Ok(text) = CString::new(event.to_string()) {
+            cb(text.as_ptr());
+        }
+    });
+    // 在这个运行时上直接起配对任务：它要活过这次调用。
+    pair_host::start(pair_runtime().handle(), config, emit).unwrap_or(0)
+}
+
+/// 取消一次配对。编号对不上就什么都不做，免得误停新开的那一次。
+/// 返回 true 表示确实停掉了。
+#[unsafe(no_mangle)]
+pub extern "C" fn dsh_phone_pair_cancel(id: u64) -> bool {
+    pair_host::cancel(id)
 }
 
 struct Tunnel {

@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -115,6 +116,29 @@ int32_t dsh_phone_core_request(uint64_t handle, uint64_t request_id,
  */
 void dsh_phone_core_cancel(uint64_t handle, uint64_t request_id);
 void dsh_phone_core_stop(uint64_t handle);
+
+/* 本机配对：让这台 iPhone 把自己当成「可配对主机」，由 App 自己发邀请，
+ * 用户在「设置」里输一次六位数字，就得到自己的配对文件。
+ *
+ * 和 pairing_plist 参数的区别：那里是「读一个已经存在的配对文件」，
+ * 这里才真的发起配对，不需要电脑、不需要别的 App。
+ *
+ * callback 收到的每段 JSON 都是以 "event" 开头的一个对象，同样只在回调期间有效：
+ *   {"event":"advertise","service_type":"_remotepairing-pairable-host._tcp",
+ *    "instance":"...","port":n,"txt":{...}}   —— 拿去建 NetService 广播出去
+ *   {"event":"connected","peer":"ip:port"}     —— iPhone 连上来了
+ *   {"event":"pin","pin":"123456"}             —— 显示给用户
+ *   {"event":"paired","path":"...","pairing_base64":"..."}  —— 成功，配对文件在这里
+ *   {"event":"failed","detail":"...","code":"..."}          —— 失败，code 给程序判断
+ *
+ * 同一时刻只允许一个配对。返回值 >0 是这次配对的编号（取消时用）；0 表示没开始，
+ * 这时不会再有回调（配置读不懂、或者已经有一个在配对）。
+ * 回调在配对线程上，可能早于 start 返回。
+ */
+typedef void (*dsh_phone_pair_callback)(const char *event_json);
+uint64_t dsh_phone_pair_start(const char *config_json, dsh_phone_pair_callback callback);
+/* 取消一次配对；编号对不上什么都不做。true 表示真的停掉了。 */
+bool dsh_phone_pair_cancel(uint64_t id);
 
 #ifdef __cplusplus
 }

@@ -25,7 +25,6 @@ final class PhoneLinkStatus {
   const PhoneLinkStatus({
     this.enabled = false,
     this.xctestEnabled = false,
-    this.inProcessEnabled = false,
     this.buildAvailable = false,
     this.pairingPresent = false,
     this.storage = PhoneLinkStorage.none,
@@ -42,21 +41,32 @@ final class PhoneLinkStatus {
     this.lastCheckCode,
     this.ddiVerified = false,
     this.ddiDownloading = false,
+    this.ddiDownloaded = false,
     this.operationPending = false,
     this.downloaded = 0,
     this.downloadTotal = 0,
     this.clipboardPending = false,
     this.pasteMayHaveHappened = false,
+    this.pairStage = 'idle',
+    this.pairDetail = '',
+    this.pairPin = '',
+    this.pairActive = false,
   });
+
+  /// 本机配对现在在哪一步：idle / advertising / connected / waitingPin / paired / failed。
+  final String pairStage;
+  /// 这一步的说明，直接显示给人看。
+  final String pairDetail;
+  /// 六位数字。用户要在「设置」里输的就是它。
+  final String pairPin;
+  /// 有没有正在进行的配对。
+  final bool pairActive;
 
   /// The developer connection switch. A saved record doesn't turn it on.
   final bool enabled;
 
   /// The XCTest enhancement, a separate switch.
   final bool xctestEnabled;
-
-  /// In-process automation: the app opens the automation session itself.
-  final bool inProcessEnabled;
 
   /// This build has the native side and the phone runs iOS 17 or later. Not a connection.
   final bool buildAvailable;
@@ -91,6 +101,8 @@ final class PhoneLinkStatus {
   /// A downloaded disk image passed its hash check in this run. Not that it is mounted.
   final bool ddiVerified;
   final bool ddiDownloading;
+  /// 镜像文件已经在本地：先下载、再挂载，两个动作靠它分开。
+  final bool ddiDownloaded;
 
   /// A setup step is under way: further taps wait, cancel stays.
   final bool operationPending;
@@ -119,11 +131,11 @@ final class PhoneLinkStatus {
     final cache = sub(map['ddiCache']);
     final progress = sub(map['progress']);
     final clipboard = sub(map['clipboard']);
+    final pairHost = sub(map['pairHost']);
     final time = last['time'];
     return PhoneLinkStatus(
       enabled: map['enabled'] == true,
       xctestEnabled: map['xctestEnabled'] == true,
-      inProcessEnabled: map['inProcessEnabled'] == true,
       buildAvailable: map['buildAvailable'] == true,
       pairingPresent: pairing['present'] == true,
       storage: PhoneLinkStorage.values.asNameMap()[pairing['storage']] ?? PhoneLinkStorage.unknown,
@@ -140,11 +152,16 @@ final class PhoneLinkStatus {
       lastCheckCode: lastConnection['code'] as String?,
       ddiVerified: cache['verifiedThisProcess'] == true,
       ddiDownloading: cache['downloading'] == true,
+      ddiDownloaded: cache['imageDownloaded'] == true,
       operationPending: map['operationPending'] == true,
       downloaded: (progress['completedBytes'] as num?)?.toInt() ?? 0,
       downloadTotal: (progress['totalBytes'] as num?)?.toInt() ?? 0,
       clipboardPending: clipboard['pendingRestore'] == true,
       pasteMayHaveHappened: clipboard['pasteMayHaveBeenDispatched'] == true,
+      pairStage: pairHost['stage'] as String? ?? 'idle',
+      pairDetail: pairHost['detail'] as String? ?? '',
+      pairPin: pairHost['pin'] as String? ?? '',
+      pairActive: pairHost['active'] == true,
     );
   }
 }
@@ -167,11 +184,14 @@ abstract interface class PhoneLinkApi {
   Stream<PhoneLinkStatus> get events;
   Future<PhoneLinkStatus> status();
   Future<PhoneLinkResult> importPairing();
+  /// 本机配对：App 自己发邀请，用户去「设置」里输六位数字，不用电脑。
+  Future<PhoneLinkResult> pairOnDevice();
+  /// 取消正在进行的本机配对。
+  Future<PhoneLinkResult> cancelPairOnDevice();
   Future<PhoneLinkResult> migrateLegacyPairing();
   Future<PhoneLinkResult> clearPairing();
   Future<PhoneLinkResult> setEnabled(bool enabled);
   Future<PhoneLinkResult> setXCTestEnabled(bool enabled);
-  Future<PhoneLinkResult> setInProcessEnabled(bool enabled);
   Future<PhoneLinkResult> checkConnection();
   Future<PhoneLinkResult> mountDDI();
   Future<PhoneLinkResult> cancelPreparation();
@@ -210,6 +230,10 @@ final class PhoneLinkChannel implements PhoneLinkApi {
   @override
   Future<PhoneLinkResult> importPairing() => _call('importPairing');
   @override
+  Future<PhoneLinkResult> pairOnDevice() => _call('pairOnDevice');
+  @override
+  Future<PhoneLinkResult> cancelPairOnDevice() => _call('cancelPairOnDevice');
+  @override
   Future<PhoneLinkResult> migrateLegacyPairing() => _call('migrateLegacyPairing');
   @override
   Future<PhoneLinkResult> clearPairing() => _call('clearPairing');
@@ -217,10 +241,6 @@ final class PhoneLinkChannel implements PhoneLinkApi {
   Future<PhoneLinkResult> setEnabled(bool enabled) => _call('setEnabled', {'enabled': enabled});
   @override
   Future<PhoneLinkResult> setXCTestEnabled(bool enabled) => _call('setXCTestEnabled', {'enabled': enabled});
-
-  @override
-  Future<PhoneLinkResult> setInProcessEnabled(bool enabled) =>
-      _call('setInProcessEnabled', {'enabled': enabled});
   @override
   Future<PhoneLinkResult> checkConnection() => _call('checkConnection');
   @override
@@ -233,3 +253,4 @@ final class PhoneLinkChannel implements PhoneLinkApi {
   @override
   Future<PhoneLinkResult> discardSavedClipboard() => _call('discardSavedClipboard');
 }
+

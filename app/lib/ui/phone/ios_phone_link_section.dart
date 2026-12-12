@@ -30,6 +30,8 @@ String phoneLinkFailureText(L10n l10n, String code) => switch (code) {
   'ERR_PHONE_TUNNEL' || 'ERR_PHONE_CORE_NOT_READY' || 'ERR_PHONE_PREPARATION_TIMEOUT' => l10n.iosPhoneLinkErrorTunnel,
   'ERR_PHONE_CORE_SERVICE_UNAVAILABLE' || 'ERR_PHONE_DDI_ALREADY_PRESENT' => l10n.iosPhoneLinkErrorServices,
   'ERR_PHONE_DDI_REQUIRED' || 'ERR_PHONE_DDI_CACHE_REQUIRED' => l10n.iosPhoneLinkErrorDdiNeeded,
+  // 镜像刚下好，挂载要另外换隧道，所以这一次到此为止。
+  'ERR_PHONE_DDI_DOWNLOADED_MOUNT_NEXT' => l10n.iosPhoneLinkErrorDdiNeeded,
   'ERR_PHONE_DDI_DOWNLOAD' || 'ERR_PHONE_DDI_CACHE' => l10n.iosPhoneLinkErrorDdiDownload,
   'ERR_PHONE_DDI_INTEGRITY' => l10n.iosPhoneLinkErrorDdiIntegrity,
   'ERR_PHONE_DDI_UNSUPPORTED_DEVICE' => l10n.iosPhoneLinkErrorDdiUnsupported,
@@ -101,11 +103,7 @@ class PhoneLinkSection extends ConsumerWidget {
     void run(PhoneLinkStep step) => unawaited(link.run(step));
 
     if (!status.buildAvailable) {
-      final inProcessFailure =
-        view.failure != null && {PhoneLinkStep.inProcessOn, PhoneLinkStep.inProcessOff}.contains(view.failedStep)
-        ? phoneLinkFailureText(l10n, view.failure!)
-        : null;
-    return ListPageCard(
+      return ListPageCard(
         title: l10n.iosPhoneLinkTitle,
         children: [ListPageRow(icon: AppIcons.unsupported, title: l10n.iosPhoneLinkUnavailable, subtitleMaxLines: 2)],
       );
@@ -119,8 +117,18 @@ class PhoneLinkSection extends ConsumerWidget {
         view.failure != null && steps.contains(view.failedStep) ? phoneLinkFailureText(l10n, view.failure!) : '';
     String pick(String failure, String fallback) => failure.isNotEmpty ? failure : fallback;
 
+    // 本机配对的进度。只有真的在进行中才显示那一块：pairStage 在配对收尾后
+    // 还留着 paired / failed，照它显示会让「取消配对」一直挂在那儿。
+    final pairing = status.pairActive ? status : null;
+    final canPair = !busy && !faulted && !status.pairActive;
+
     final pairingLine = pick(
-      failureFor({PhoneLinkStep.importPairing, PhoneLinkStep.migratePairing, PhoneLinkStep.clearPairing}),
+      failureFor({
+        PhoneLinkStep.importPairing,
+        PhoneLinkStep.pairOnDevice,
+        PhoneLinkStep.migratePairing,
+        PhoneLinkStep.clearPairing,
+      }),
       switch (status.pairingCode) {
         'OK' when paired => switch (status.storage) {
           PhoneLinkStorage.session => l10n.iosPhoneLinkPairingSession,
@@ -131,6 +139,9 @@ class PhoneLinkSection extends ConsumerWidget {
         _ => l10n.iosPhoneLinkPairingUnreadable,
       },
     );
+    final pairingText = pairing != null && pairing.pairDetail.isNotEmpty
+        ? pairing.pairDetail
+        : pairingLine;
     final enableLine = pick(
       failureFor({PhoneLinkStep.enable, PhoneLinkStep.disable}),
       paired || status.enabled ? l10n.iosPhoneLinkEnableHint : l10n.iosPhoneLinkErrorPairingRequired,
@@ -151,12 +162,51 @@ class PhoneLinkSection extends ConsumerWidget {
           step: 1,
           done: paired,
           title: l10n.iosPhoneLinkStepPairing,
-          subtitle: pairingLine,
-          trailing: FixButton(
-            label: paired ? l10n.iosPhoneLinkReplace : l10n.iosPhoneLinkImport,
-            onPressed: busy ? null : () => run(PhoneLinkStep.importPairing),
+          subtitle: pairingText,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 主路：App 自己发邀请，不用电脑。这是 poki 那套的能力，dsh-Go 原先没有。
+              FixButton(
+                label: paired ? l10n.iosPhoneLinkReplace : l10n.iosPhoneLinkPairOnDevice,
+                onPressed: canPair ? () => run(PhoneLinkStep.pairOnDevice) : null,
+              ),
+              // 次路：已经有别人给的配对文件时，直接导入。
+              if (!paired) ...[
+                const SizedBox(width: 8),
+                FixButton(
+                  label: l10n.iosPhoneLinkImport,
+                  onPressed: busy ? null : () => run(PhoneLinkStep.importPairing),
+                ),
+              ],
+            ],
           ),
         ),
+        // 配对进行中：把六位数字显示出来，并让用户能取消。
+        if (pairing != null) ...[
+          if (pairing.pin.isNotEmpty)
+            ListPageRow(
+              icon: AppIcons.apiKey,
+              title: l10n.iosPhoneLinkPairPin,
+              subtitle: pairing.pin,
+            ),
+          if (pairing.detail.isNotEmpty)
+            ListPageRow(
+              icon: AppIcons.info,
+              title: l10n.iosPhoneLinkPairStage,
+              subtitle: pairing.detail,
+              subtitleMaxLines: 3,
+            ),
+          ListPageRow(
+            icon: AppIcons.close,
+            title: l10n.iosPhoneLinkPairCancel,
+            subtitle: l10n.iosPhoneLinkPairCancelHint,
+            trailing: FixButton(
+              label: l10n.commonCancel,
+              onPressed: () => run(PhoneLinkStep.cancelPairing),
+            ),
+          ),
+        ],
         if (status.legacyPairing)
           ListPageRow(
             icon: AppIcons.apiKey,
@@ -194,15 +244,23 @@ class PhoneLinkSection extends ConsumerWidget {
           ),
         ),
         if (status.enabled && paired)
+          // 下载和挂载要的网络相反：下载用 GitHub，挂载用把 10.7.0.1 绕回本机的隧道。
+          // 所以按钮跟着「镜像在不在本地」换，让人看得出现在是哪一步。
           ListPageRow(
             icon: AppIcons.download,
             title: l10n.iosPhoneLinkDdi,
-            subtitle: l10n.iosPhoneLinkDdiHint,
+            subtitle: mounted
+                ? l10n.iosPhoneLinkDdiHint
+                : status.ddiDownloaded
+                    ? l10n.iosPhoneLinkDdiDownloaded
+                    : l10n.iosPhoneLinkDdiHint,
             subtitleMaxLines: 4,
             trailing: mounted
                 ? DoneMark(label: l10n.iosPhoneLinkDdiMounted)
                 : FixButton(
-                    label: l10n.iosPhoneLinkDdiPrepare,
+                    label: status.ddiDownloaded
+                        ? l10n.iosPhoneLinkDdiMount
+                        : l10n.iosPhoneLinkDdiDownload,
                     onPressed: canCheck ? () => run(PhoneLinkStep.mount) : null,
                   ),
           ),
@@ -237,7 +295,6 @@ class PhoneLinkExtrasSection extends ConsumerWidget {
   static Future<void> _clear(BuildContext context, PhoneLinkController link) async {
     final l10n = context.l10n;
     if (!await confirmDelete(context, title: l10n.iosPhoneLinkClearConfirm, body: l10n.iosPhoneLinkClearHint)) return;
-    Feel.thud();
     await link.run(PhoneLinkStep.clearPairing);
   }
 
@@ -251,10 +308,6 @@ class PhoneLinkExtrasSection extends ConsumerWidget {
     final busy = view.busy;
     final xctestFailure =
         view.failure != null && {PhoneLinkStep.xctestOn, PhoneLinkStep.xctestOff}.contains(view.failedStep)
-        ? phoneLinkFailureText(l10n, view.failure!)
-        : null;
-    final inProcessFailure =
-        view.failure != null && {PhoneLinkStep.inProcessOn, PhoneLinkStep.inProcessOff}.contains(view.failedStep)
         ? phoneLinkFailureText(l10n, view.failure!)
         : null;
     return ListPageCard(
@@ -279,23 +332,6 @@ class PhoneLinkExtrasSection extends ConsumerWidget {
             subtitle: l10n.phoneIosServiceHint,
             subtitleMaxLines: 4,
           ),
-        ListPageRow(
-          icon: AppIcons.phoneControl,
-          title: '应用内自动化（实验）',
-          subtitle: inProcessFailure ??
-              '由 App 自己开启系统自动化会话，不用装 PhoneRunner；读屏走系统辅助功能，能拿到真正的元素树。首次启用需在系统弹窗里确认。',
-          subtitleMaxLines: 4,
-          trailing: Switch.adaptive(
-            value: status.inProcessEnabled,
-            onChanged: feelToggle(
-              busy
-                  ? null
-                  : (on) => unawaited(
-                      link.run(on ? PhoneLinkStep.inProcessOn : PhoneLinkStep.inProcessOff),
-                    ),
-            ),
-          ),
-        ),
         if (status.pairingPresent)
           ListPageRow(
             icon: AppIcons.delete,
@@ -309,3 +345,4 @@ class PhoneLinkExtrasSection extends ConsumerWidget {
     );
   }
 }
+

@@ -16,7 +16,20 @@ final phoneLinkApiProvider = Provider<PhoneLinkApi?>(
 );
 
 /// A setup step the page can start.
-enum PhoneLinkStep { importPairing, migratePairing, clearPairing, enable, disable, xctestOn, xctestOff, inProcessOn, inProcessOff, check, mount }
+enum PhoneLinkStep {
+  importPairing,
+  /// 本机配对：App 自己发邀请，用户在「设置」里输六位数字，不用电脑、不用别的 App。
+  pairOnDevice,
+  cancelPairing,
+  migratePairing,
+  clearPairing,
+  enable,
+  disable,
+  xctestOn,
+  xctestOff,
+  check,
+  mount,
+}
 
 class PhoneLinkView {
   const PhoneLinkView({this.status, this.failure, this.failedStep, this.checked = false});
@@ -31,7 +44,10 @@ class PhoneLinkView {
   /// A connection check passed since the page opened.
   final bool checked;
 
-  bool get busy => status?.operationPending ?? false;
+  /// 忙：有一步正在占着原生那边。
+  /// 本机配对不算：它要等用户在「设置」里输数字，可能要几分钟，
+  /// 这段时间界面上必须还能点「取消配对」，所以把它排除在外。
+  bool get busy => (status?.operationPending ?? false) && !(status?.pairActive ?? false);
 }
 
 final phoneLinkProvider = NotifierProvider<PhoneLinkController, PhoneLinkView>(PhoneLinkController.new);
@@ -73,14 +89,14 @@ class PhoneLinkController extends Notifier<PhoneLinkView> {
     try {
       result = await switch (step) {
         PhoneLinkStep.importPairing => api.importPairing(),
+        PhoneLinkStep.pairOnDevice => api.pairOnDevice(),
+        PhoneLinkStep.cancelPairing => api.cancelPairOnDevice(),
         PhoneLinkStep.migratePairing => api.migrateLegacyPairing(),
         PhoneLinkStep.clearPairing => api.clearPairing(),
         PhoneLinkStep.enable => api.setEnabled(true),
         PhoneLinkStep.disable => api.setEnabled(false),
         PhoneLinkStep.xctestOn => api.setXCTestEnabled(true),
         PhoneLinkStep.xctestOff => api.setXCTestEnabled(false),
-        PhoneLinkStep.inProcessOn => api.setInProcessEnabled(true),
-        PhoneLinkStep.inProcessOff => api.setInProcessEnabled(false),
         PhoneLinkStep.check => api.checkConnection(),
         PhoneLinkStep.mount => api.mountDDI(),
       };

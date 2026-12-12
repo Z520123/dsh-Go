@@ -32,9 +32,6 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
   var enabled: Bool { defaults.bool(forKey: "dsh.ios.phone.link.enabled") }
   var isPreparing: Bool { operationID != nil }
   var xctestEnabled: Bool { defaults.bool(forKey: "dsh.ios.phone.xctest.enabled") }
-  /// In-process automation: this app opens the XCTest daemon session itself, so no
-  /// runner has to be installed. Off unless chosen.
-  var inProcessEnabled: Bool { defaults.bool(forKey: "dsh.ios.phone.inprocess.enabled") }
   var appRoutes: [String: String] { defaults.dictionary(forKey: "dsh.ios.phone.app-routes") as? [String: String] ?? [:] }
   private var foreground: Bool {
     UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable
@@ -75,9 +72,10 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
     if #available(iOS 17.0, *) { available = core.isAvailable } else { available = false }
     return [
       "schema": 1, "enabled": enabled, "buildAvailable": available,
-      "defaultBackend": "coredevice", "xctestEnabled": xctestEnabled,
-      "inProcessEnabled": inProcessEnabled, "appRoutes": appRoutes,
+      "defaultBackend": "coredevice", "xctestEnabled": xctestEnabled, "appRoutes": appRoutes,
       "pairing": pairing.status(), "legacyPairingNeedsMigration": legacyPresent,
+      // 本机配对的进度：界面靠它显示六位数字和「取消」。
+      "pairHost": IOSPhonePairHost.shared.status(),
       "connection": core.state, "connected": core.isReady, "lastCheck": lastCheck,
       "ddiCache": cache.status(), "operationPending": operationID != nil, "progress": progress,
       "clipboard": IOSPhoneClipboard.shared.status(),
@@ -120,7 +118,6 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
       cancelOperation()
       defaults.set(false, forKey: "dsh.ios.phone.link.enabled")
       defaults.set(false, forKey: "dsh.ios.phone.xctest.enabled")
-      defaults.set(false, forKey: "dsh.ios.phone.inprocess.enabled")
       do {
         try pairing.revoke()
         try removeLegacy()
@@ -158,21 +155,6 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
         self.invalidate(); self.defaults.set(true, forKey: "dsh.ios.phone.xctest.enabled")
         return self.answer(true)
       }
-    case "setInProcessEnabled":
-      guard let value = args["enabled"] as? Bool else { reply(answer(false, code: "ERR_PHONE_ARGUMENTS")); return }
-      if !value {
-        defaults.set(false, forKey: "dsh.ios.phone.inprocess.enabled")
-        cancelOperation(); invalidate(); reply(answer(true)); emit(); return
-      }
-      begin(reply) { [weak self] id in
-        guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
-        let allowed = await self.ask(title: "启用应用内自动化？",
-          message: "由 DSH Go 自己开启系统自动化会话，不需要另外安装 PhoneRunner；元素树来自系统辅助功能，比只认文字更准。首次启用时 iOS 会要求你确认，之后每次任务仍需批准。",
-          choices: [("enable", "启用"), ("cancel", "取消")])
-        guard allowed == "enable", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
-        self.invalidate(); self.defaults.set(true, forKey: "dsh.ios.phone.inprocess.enabled")
-        return self.answer(true)
-      }
     case "setAppBackend":
       guard foreground, let bundle = args["app"] as? String, Self.bundleID(bundle),
         let backend = args["backend"] as? String, ["automatic", "coredevice", "xctest"].contains(backend),
@@ -204,6 +186,41 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
           return self.answer(true)
         } catch { return self.answer(false, code: self.safeCode(error)) }
       }
+    case "pairOnDevice":
+      // 本机配对：App 自己发邀请，用户去「设置」里输六位数字，不用电脑、不用别的 App。
+      guard !pairingReader.isBusy, !IOSPhonePairHost.shared.isPairing else {
+        reply(answer(false, code: "ERR_PHONE_BUSY")); return
+      }
+      begin(reply) { [weak self] id in
+        guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
+        // 存哪儿先问清楚：这一条和导入那条路用的是同一个选择。
+        let selected = await self.ask(title: "怎样保存配对凭据？",
+          message: "记住：保存在本机钥匙串，不同步、不备份，需设置设备解锁密码；移除密码会使记录失效。仅本次：只放内存，退出 App 后清除。",
+          choices: [("device", "记住在这台手机上（推荐）"), ("session", "只用这一次"), ("cancel", "取消")])
+        guard let selected, let storage = IOSPhonePairingStore.Storage(rawValue: selected), self.current(id) else {
+          return self.answer(false, code: "ERR_PHONE_CANCELLED")
+        }
+        // 等配对结果：成功走通知拿配对文件，失败也走通知。
+        let outcome = await self.runPairing(ownerID: id)
+        guard self.current(id) else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+        switch outcome {
+        case .cancelled:
+          return self.answer(false, code: "ERR_PHONE_CANCELLED")
+        case .failed(let code, let detail):
+          // 原因带回去，界面上能直接说清卡在哪一步。
+          return self.answer(false, code: code, detail: detail)
+        case .paired(let record):
+          do {
+            try self.pairing.replace(record, storage: storage)
+            return self.answer(true)
+          } catch {
+            return self.answer(false, code: self.safeCode(error))
+          }
+        }
+      }
+    case "cancelPairOnDevice":
+      IOSPhonePairHost.shared.cancel()
+      reply(answer(true))
     case "checkConnection", "mountDDI":
       let mount = call.method == "mountDDI"
       begin(reply) { [weak self] id in
@@ -212,9 +229,29 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
         guard self.enabled, self.pairing.hasRecord, !self.legacyPresent else { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
         guard !IOSPhoneControl.shared.hasActivePhoneTask else { return self.answer(false, code: "ERR_PHONE_BUSY") }
         if mount {
-          let allowed = await self.ask(title: "准备本机开发者镜像？",
-            message: "需要时会下载约 17 MB 的固定校验镜像，并向 Apple 请求本机个性化，再挂载到这台手机。镜像来自 DeveloperDiskImage 镜像仓库；不会卸载或替换其他正在使用的镜像。",
-            choices: [("mount", "下载并挂载"), ("cancel", "取消")])
+          // 下载和挂载要的网络正好相反：下载走 GitHub，得能连上它；挂载连的是本机
+          // 10.7.0.1，要的是把那个地址绕回本机的隧道。两条一起开着常常谁都不通，所以
+          // 先把镜像单独下好，这一步完全不碰隧道；隧道只留给挂载。
+          let ddiVariant: IOSPhoneDDICache.Variant =
+            ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .cryptex : .personalized
+          if !self.cache.hasFiles(ddiVariant) {
+            let allowed = await self.ask(title: "下载本机开发者镜像？",
+              message: "约 16 MB，来自 DeveloperDiskImage 镜像仓库，逐个校验后存进本机。这一步只下载，不用连本机的隧道；下完再点一次这个按钮才会挂载。",
+              choices: [("download", "下载镜像"), ("cancel", "取消")])
+            guard allowed == "download", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+            do {
+              try await self.cache.prepare(ddiVariant) { [weak self] done, total in
+                guard let self, self.current(id) else { return }
+                self.progress = ["stage": "downloading", "completedBytes": done, "totalBytes": total]
+                self.emit()
+              }
+            } catch { return self.answer(false, code: self.safeCode(error)) }
+            guard self.current(id) else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+            return self.answer(true)
+          }
+          let allowed = await self.ask(title: "挂载本机开发者镜像？",
+            message: "镜像已经下载好了。这一步要连本机 10.7.0.1，请把绕回本机的那条隧道开着。会向 Apple 请求本机个性化，再挂载到这台手机；不会卸载或替换其他正在使用的镜像。",
+            choices: [("mount", "挂载"), ("cancel", "取消")])
           guard allowed == "mount", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
         }
         let live = { [weak self] in self?.current(id) == true && self?.enabled == true }
@@ -228,7 +265,12 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
               self.emit()
             }
             guard live() else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
-            checked = await self.core.prepare(ownerID: coreOwner, allowDDIMount: true, current: live)
+            // 这里是 Rust 说「镜像还缺」时的补救：刚把镜像下完。
+            // 下载要的是能连 GitHub，挂载要的是把 10.7.0.1 绕回本机的隧道，
+            // 两条一起开常常谁都不通，所以下完就停，让用户换好隧道再点一次。
+            self.core.stop(ownerID: coreOwner)
+            self.lastCheck = ["time": Date().timeIntervalSince1970, "connection": self.core.state]
+            return self.answer(false, code: "ERR_PHONE_DDI_DOWNLOADED_MOUNT_NEXT")
           } catch { self.core.stop(ownerID: coreOwner); return self.answer(false, code: self.safeCode(error)) }
         }
         guard live() else { self.core.stop(ownerID: coreOwner); return self.answer(false, code: "ERR_PHONE_CANCELLED") }
@@ -261,6 +303,39 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
   }
 
   private func current(_ id: UUID) -> Bool { operationID == id && !Task.isCancelled }
+
+  /// 配对的结果。
+  enum PairOutcome {
+    case paired(Data)
+    case failed(code: String, detail: String)   // 短码给程序判断，detail 给人看
+    case cancelled
+  }
+
+  /// 起一次本机配对并等结果。超时和取消都算失败的一种。
+  /// Rust 那边的配对最长十分钟，这里用同样的上限兜住。
+  private func runPairing(ownerID: UUID) async -> PairOutcome {
+    let host = IOSPhonePairHost.shared
+    // 十分钟上限：到点没结果就当取消，别让界面一直转。
+    let timeout = Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 10 * 60 * 1_000_000_000)
+      if host.isPairing { host.cancel() }
+    }
+    // 这一轮操作被取消（切后台、用户点了别的）：配对一起停掉。
+    let watch = Task { @MainActor in
+      while host.isPairing {
+        if !self.current(ownerID) { host.cancel(); return }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+      }
+    }
+    defer { timeout.cancel(); watch.cancel() }
+    switch await host.pair(hostName: "DSH Go") {
+    case .success(let record): return .paired(record)
+    case .failure(let why):
+      // 用户自己取消的，和超时撞上同一个字符串，一并当取消处理。
+      return why.contains("取消") ? .cancelled : .failed(code: "ERR_PHONE_PAIRING_FAILED", detail: why)
+    }
+  }
+
   private func cancelOperation() {
     let retired = operationID
     let callback = result; result = nil; operationID = nil
@@ -343,7 +418,11 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
       ?? (error as? IOSPhoneClipboardError)?.rawValue
       ?? (error as? IOSPhonePairingReadError)?.rawValue ?? "ERR_PHONE_CONFIGURATION"
   }
-  private func answer(_ ok: Bool, code: String = "OK") -> [String: Any] { ["ok": ok, "code": code, "status": status()] }
+  private func answer(_ ok: Bool, code: String = "OK", detail: String? = nil) -> [String: Any] {
+    var value: [String: Any] = ["ok": ok, "code": code, "status": status()]
+    if let detail, !detail.isEmpty { value["detail"] = detail }
+    return value
+  }
   private func emit() { sink?(status()) }
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     sink = events; emit(); return nil
@@ -453,3 +532,4 @@ private final class IOSPhonePairingFileReader {
     return try result.get()
   }
 }
+
