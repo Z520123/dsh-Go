@@ -37,6 +37,17 @@ jobs:
           cd app
           flutter pub get --enforce-lockfile
           flutter gen-l10n
+      - name: Install the iSH build tools
+        run: |
+          # 引擎的原生部分要编 iSH 里的 Linux guest，缺 ld.lld 和 meson 就会在
+          # 很晚的地方失败。Homebrew 现在把 ld.lld 单独放在 lld 这个 formula 里。
+          brew install llvm lld
+          python3 -m venv "$RUNNER_TEMP/ish-tools"
+          "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
+          echo "$RUNNER_TEMP/ish-tools/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          PATH="$(brew --prefix lld)/bin:$PATH" ld.lld --version
       - name: Prepare the engine
         run: |
           bash tooling/ios/prepare-engine.sh
