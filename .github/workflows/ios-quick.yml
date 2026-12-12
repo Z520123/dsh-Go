@@ -1,0 +1,61 @@
+name: iOS quick build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-quick-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      DSH_IOS_ENGINE_WORK: ${{ github.workspace }}/../engine-work
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Show the toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+      - name: Install Flutter
+        run: |
+          archive="flutter_macos_arm64_3.47.7-stable.zip"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
+          echo "dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Resolve dependencies
+        run: |
+          python3 app/tool/l10n_merge.py --no-gen
+          cd app
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+      - name: Prepare the engine
+        run: |
+          bash tooling/ios/prepare-engine.sh
+          ls -la app/ios/Engine
+      - name: Compile for a device, unsigned
+        working-directory: app
+        run: bash ../tooling/ios/build.sh --release --no-codesign
+      - name: Pack the unsigned app
+        run: |
+          app="app/build/ios/iphoneos/Runner.app"
+          test -d "$app"
+          ls "$app/Frameworks" || true
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$RUNNER_TEMP/DSH-Go-unsigned.ipa")
+      - name: Keep the unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa-quick
+          path: ${{ runner.temp }}/DSH-Go-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
