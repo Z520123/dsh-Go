@@ -290,7 +290,6 @@ private final class IOSPhoneDDIDirectory: @unchecked Sendable {
 /// 不把整份响应留在内存里，每一段收到就直接写进临时文件。
 private final class IOSPhoneDDITransfer: @unchecked Sendable {
   // 段小一点，断了损失就小；重试给够，因为这条网络一半的连接都撑不到收尾。
-  private static let segment: Int64 = 256 * 1024
   private static let attempts = 40
   private let sources: [URL]
   private let directory: IOSPhoneDDIDirectory
@@ -339,49 +338,75 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
     guard fsync(output) == 0 else { throw IOSPhoneDDIError.cache }
   }
 
+  /// 边收边写：每收到一块就立刻落盘，断了下次从磁盘已有的字节接着要。
+  ///
+  /// 不能等整段收完再写。这条线路会在收了几百 KB 的时候把连接掐掉，
+  /// 那时 `data(for:)` 直接抛错，这一段已收到的字节全没了，
+  /// 于是进度永远停在原地——就是「下几百 K 就自己停了」。
+  ///
+  /// 失败判定看「连续多少次一个字节都没推进」，而不是「失败次数」。
+  /// 断开重连是从断点继续的，只要每次都多收一点就不算失败。
   private func download(to file: Int32) async throws {
     var offset: Int64 = 0
     var failures = 0
     var which = 0
     while offset < asset.bytes {
       try Task.checkCancellation()
-      let end = min(offset + Self.segment, asset.bytes)
+      let start = offset
       let source = sources[which % sources.count]
       var request = URLRequest(url: source)
-      request.setValue("bytes=\(offset)-\(end - 1)", forHTTPHeaderField: "Range")
+      // 从磁盘上已经有的位置开始要，一路到底：让服务器一直发，
+      // 由我们自己决定什么时候停，而不是每 256 KB 重新握一次手。
+      request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+      request.timeoutInterval = 60
       do {
-        let (data, response) = try await session.data(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
           throw IOSPhoneDDIError.unavailable
         }
         // 中转会 302 到别的主机，所以不能要求响应的 URL 和请求的一模一样；
         // 字节对不对由后面的 SHA-256 说了算。
-        // 206 是这一段；200 说明这个源把 Range 忽略了，整份都回来了。
-        let chunk: Data
-        if http.statusCode == 206 {
-          chunk = data
-        } else if http.statusCode == 200 {
-          if offset > 0 {
-            // 手上那半截作废，从这份完整的重来。
-            guard ftruncate(file, 0) == 0 else { throw IOSPhoneDDIError.cache }
-            offset = 0
-          }
-          chunk = data
-        } else {
+        if http.statusCode == 200, offset > 0 {
+          // 这个源把 Range 忽略了，整份从头回来：手上那半截作废，重来。
+          guard ftruncate(file, 0) == 0 else { throw IOSPhoneDDIError.cache }
+          offset = 0
+        } else if http.statusCode != 206 && http.statusCode != 200 {
           throw IOSPhoneDDIError.unavailable
         }
-        guard !chunk.isEmpty, offset + Int64(chunk.count) <= asset.bytes else {
-          throw IOSPhoneDDIError.integrity
+        // 一块一块地收：收到就写，断在哪算哪。
+        var buffer = Data()
+        buffer.reserveCapacity(64 * 1024)
+        for try await byte in bytes {
+          buffer.append(byte)
+          if buffer.count >= 64 * 1024 {
+            guard offset + Int64(buffer.count) <= asset.bytes else {
+              throw IOSPhoneDDIError.integrity
+            }
+            try Self.append(buffer, to: file)
+            offset += Int64(buffer.count)
+            buffer.removeAll(keepingCapacity: true)
+            progress(offset)
+          }
         }
-        try Self.append(chunk, to: file)
-        offset += Int64(chunk.count)
-        failures = 0
-        progress(offset)
+        // 收尾：把最后不足一块的那些也写掉。
+        if !buffer.isEmpty {
+          guard offset + Int64(buffer.count) <= asset.bytes else {
+            throw IOSPhoneDDIError.integrity
+          }
+          try Self.append(buffer, to: file)
+          offset += Int64(buffer.count)
+          progress(offset)
+        }
+        // 收完了就到头了；没到说明这条流断在半路，回去再要。
+        if offset >= asset.bytes { break }
+        failures = offset > start ? 0 : failures + 1
+        which += 1
       } catch is CancellationError {
         throw CancellationError()
       } catch {
-        failures += 1
-        which += 1                     // 这一下没成，换另一个源试
+        // 已经写下去的不回退：下一次从 offset 接着要。
+        failures = offset > start ? 0 : failures + 1
+        which += 1
         if failures > Self.attempts { throw error }
         try await Task.sleep(nanoseconds: 1_000_000_000)
       }

@@ -64,6 +64,9 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
     pairing.willChange = { [weak self] in self?.invalidate() }
     core.onStateChanged = { [weak self] in self?.emit() }
     IOSPhoneClipboard.shared.onStateChanged = { [weak self] in self?.emit() }
+    // 配对的状态也要推：广播、连上、出数字、成没成，界面全靠这一条。
+    // 少了它，点了「记住在这台手机上」界面就不会动一下。
+    IOSPhonePairHost.shared.onStateChanged = { [weak self] in self?.emit() }
     if !observing {
       observing = true
       NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground),

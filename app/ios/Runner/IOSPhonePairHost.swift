@@ -35,9 +35,10 @@ final class IOSPhonePairHost: NSObject {
     case failed
   }
 
-  private(set) var stage: Stage = .idle
-  private(set) var detail = ""
-  private(set) var pin = ""
+  /// 这三个一改，界面就该刷新。用 didSet 统一通知，省得每个赋值点都手写一遍。
+  private(set) var stage: Stage = .idle { didSet { if oldValue != stage { onStateChanged?() } } }
+  private(set) var detail = "" { didSet { if oldValue != detail { onStateChanged?() } } }
+  private(set) var pin = "" { didSet { if oldValue != pin { onStateChanged?() } } }
 
   /// 这一次配对的最终结果。没结果时是 nil，收尾时写进来。
   /// 不用续体：续体带 @Sendable 约束，在 @MainActor 的类里写主线程属性会触发并发报错。
@@ -48,6 +49,10 @@ final class IOSPhonePairHost: NSObject {
   private var service: NetService?
   /// 上一次失败的短码，取消和真出错靠它区分。
   private(set) var lastFailureCode = ""
+
+  /// 状态变了就喊一声。界面靠它刷新——配对可能要等几分钟，
+  /// 不推的话 Dart 那边一直看的是开局那份状态。
+  var onStateChanged: (() -> Void)?
 
   /// 页面用的快照。不含配对文件本身。
   @objc func status() -> [String: Any] {
