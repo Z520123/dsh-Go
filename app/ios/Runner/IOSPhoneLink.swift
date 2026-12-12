@@ -32,6 +32,12 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
   var enabled: Bool { defaults.bool(forKey: "dsh.ios.phone.link.enabled") }
   var isPreparing: Bool { operationID != nil }
   var xctestEnabled: Bool { defaults.bool(forKey: "dsh.ios.phone.xctest.enabled") }
+  /// 优先走进程内会话（App 自己开 XCTest 会话，不起 PhoneRunner）。
+  /// 和 xctestEnabled 一样是个独立开关：默认开着，镜像挂上就能用，
+  /// 用户也可以在设置页关掉，回去走 CoreDevice 那条路。
+  var inProcessEnabled: Bool {
+    defaults.object(forKey: "dsh.ios.phone.inprocess.enabled") as? Bool ?? true
+  }
   var appRoutes: [String: String] { defaults.dictionary(forKey: "dsh.ios.phone.app-routes") as? [String: String] ?? [:] }
   private var foreground: Bool {
     UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable
@@ -72,7 +78,8 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
     if #available(iOS 17.0, *) { available = core.isAvailable } else { available = false }
     return [
       "schema": 1, "enabled": enabled, "buildAvailable": available,
-      "defaultBackend": "coredevice", "xctestEnabled": xctestEnabled, "appRoutes": appRoutes,
+      "defaultBackend": "coredevice", "xctestEnabled": xctestEnabled,
+      "inProcessEnabled": inProcessEnabled, "appRoutes": appRoutes,
       "pairing": pairing.status(), "legacyPairingNeedsMigration": legacyPresent,
       // 本机配对的进度：界面靠它显示六位数字和「取消」。
       "pairHost": IOSPhonePairHost.shared.status(),
