@@ -20,6 +20,12 @@ import Foundation
 final class IOSPhonePairHost: NSObject {
   @objc static let shared = IOSPhonePairHost()
 
+  /// 配对失败。Result 的失败类型要满足 Error，String 本身不满足，
+  /// 所以包一层，把原因原样带出去。
+  struct PairFailure: Error {
+    let message: String
+  }
+
   enum Stage: String {
     case idle        // 没在配对
     case advertising // 已广播，等用户在「设置」里选中本 App
@@ -35,7 +41,7 @@ final class IOSPhonePairHost: NSObject {
 
   /// 这一次配对的最终结果。没结果时是 nil，收尾时写进来。
   /// 不用续体：续体带 @Sendable 约束，在 @MainActor 的类里写主线程属性会触发并发报错。
-  private var outcome: Result<Data, String>?
+  private var outcome: Result<Data, PairFailure>?
   /// Rust 那边的配对编号，取消时要用。
   private var pairID: UInt64 = 0
   /// 广播出去的 Bonjour 服务。
@@ -54,8 +60,8 @@ final class IOSPhonePairHost: NSObject {
   ///
   /// 只在 `waiting` 空着时能起：同一时刻只允许一个配对，这是 Rust 那边的限制，
   /// 也是 iOS 那边的事实（一次只连一个主机）。
-  func pair(hostName: String) async -> Result<Data, String> {
-    guard outcome == nil, pairID == 0 else { return .failure("已经有一个配对在进行") }
+  func pair(hostName: String) async -> Result<Data, PairFailure> {
+    guard outcome == nil, pairID == 0 else { return .failure(PairFailure(message: "已经有一个配对在进行")) }
     outcome = nil
     start(hostName: hostName)
     // 每半秒看一眼结果。配对是用户手动完成的，本来就要等几分钟，
@@ -72,7 +78,7 @@ final class IOSPhonePairHost: NSObject {
     }
     // 到点还没有结果就当取消，不能让调用方一直挂着。
     if outcome == nil { cancel() }
-    return outcome ?? .failure("配对没有结果")
+    return outcome ?? .failure(PairFailure(message: "配对没有结果"))
   }
 
   private func start(hostName: String) {
@@ -87,14 +93,14 @@ final class IOSPhonePairHost: NSObject {
       let data = try? JSONSerialization.data(withJSONObject: config),
       let json = String(data: data, encoding: .utf8)
     else {
-      settle(.failure("配置写不出来"))
+      settle(.failure(PairFailure(message: "配置写不出来")))
       return
     }
     let id = json.withCString { text in
       dsh_phone_pair_start(text, IOSPhonePairHost.onEvent)
     }
     guard id > 0 else {
-      settle(.failure("配对没有启动起来"))
+      settle(.failure(PairFailure(message: "配对没有启动起来")))
       return
     }
     pairID = id
@@ -109,7 +115,7 @@ final class IOSPhonePairHost: NSObject {
       pairID = 0
     }
     stopAdvertising()
-    settle(.failure("配对被取消了"))
+    settle(.failure(PairFailure(message: "配对被取消了")))
   }
 
   private func stopAdvertising() {
@@ -118,7 +124,7 @@ final class IOSPhonePairHost: NSObject {
   }
 
   /// 收尾：让出位置、停广播、把结果交给等的人。只会生效一次。
-  private func settle(_ result: Result<Data, String>) {
+  private func settle(_ result: Result<Data, PairFailure>) {
     if pairID != 0 {
       _ = dsh_phone_pair_cancel(pairID)
       pairID = 0
@@ -129,19 +135,17 @@ final class IOSPhonePairHost: NSObject {
     case .success:
       stage = .paired
       detail = "配对完成"
-    case .failure(let why):
+    case .failure(let failure):
       stage = .failed
-      detail = why
+      detail = failure.message
     }
     // 结果只写一次：先到的那个说了算。
     if outcome == nil { outcome = result }
   }
 
-  /// Rust 发来的事件，在配对线程上：回到主线程再动状态。
+  /// Rust 发来的事件。调用方（onEvent）已经把它送回主线程了，这里直接处理。
   fileprivate func handle(event text: String) {
-    Task { @MainActor in
-      self.apply(event: text)
-    }
+    apply(event: text)
   }
 
   private func apply(event text: String) {
@@ -180,7 +184,7 @@ final class IOSPhonePairHost: NSObject {
         let base64 = value["pairing_base64"] as? String,
         let record = Data(base64Encoded: base64)
       else {
-        settle(.failure("配对成了，但没拿到配对文件"))
+        settle(.failure(PairFailure(message: "配对成了，但没拿到配对文件")))
         return
       }
       settle(.success(record))
@@ -188,7 +192,7 @@ final class IOSPhonePairHost: NSObject {
     case "failed":
       // code 单独记下来，调用方靠它区分「用户取消」和真的出错，比猜文字可靠。
       lastFailureCode = value["code"] as? String ?? "pairing_failed"
-      settle(.failure(value["detail"] as? String ?? "配对失败"))
+      settle(.failure(PairFailure(message: value["detail"] as? String ?? "配对失败")))
 
     default:
       break
@@ -208,8 +212,12 @@ final class IOSPhonePairHost: NSObject {
   /// 同一时刻只允许一个配对，所以这样是安全的。
   nonisolated static let onEvent: dsh_phone_pair_callback = { text in
     guard let text else { return }
+    // 这个回调在 Rust 的配对线程上跑，不能直接碰主线程的东西：
+    // 先把自己的那份字符串拷出来，再交给主线程处理。
     let line = String(cString: text)
-    IOSPhonePairHost.shared.handle(event: line)
+    Task { @MainActor in
+      IOSPhonePairHost.shared.handle(event: line)
+    }
   }
 }
 
@@ -225,7 +233,7 @@ extension IOSPhonePairHost: NetServiceDelegate {
     // 广播失败多半是本地网络权限没给：这一条要让人知道，不然界面上会一直等。
     let why = "广播失败，检查「设置 › 隐私与安全性 › 本地网络」里有没有允许 DSH Go：\(errorDict)"
     Task { @MainActor in
-      self.settle(.failure(why))
+      self.settle(.failure(PairFailure(message: why)))
     }
   }
 }
