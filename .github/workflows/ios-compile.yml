@@ -23,12 +23,19 @@ on:
         description: Build and verify the unsigned release IPA without simulator smoke tests
         type: boolean
         default: false
+      ipa_only:
+        description: Only compile the device app and produce the unsigned IPA; skip every test
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       regression_only:
         type: boolean
         default: false
       archive_only:
+        type: boolean
+        default: false
+      ipa_only:
         type: boolean
         default: false
 
@@ -41,7 +48,7 @@ concurrency:
 
 jobs:
   phone-protocol:
-    if: ${{ !inputs.regression_only && !inputs.archive_only }}
+    if: ${{ !inputs.regression_only && !inputs.archive_only && !inputs.ipa_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -74,9 +81,11 @@ jobs:
           xcodebuild -showsdks | grep -i iphone
 
       - name: Check pet overlay recovery and production state contracts
+        if: ${{ !inputs.ipa_only }}
         run: bash tooling/ios/pet-overlay-tests/contract.sh
 
       - name: Check real readiness crypto and the enabled Swift native interface
+        if: ${{ !inputs.ipa_only }}
         run: |
           python3 tooling/ios/tests/phone-self-runner.test.py -v
           xcrun swiftc -swift-version 5 -typecheck -D DSH_PHONE_SELF_RUNNER \
@@ -124,6 +133,7 @@ jobs:
           flutter gen-l10n
 
       - name: Check where the engine looks for its addons
+        if: ${{ !inputs.ipa_only }}
         run: |
           python3 -B tooling/ios/test-native-loader.py -v
           python3 -B tooling/ios/test-guest-embedding.py -v
@@ -131,6 +141,7 @@ jobs:
           python3 -B runtime/tests/ohos/host-core.py --out "$RUNNER_TEMP/host-core-hap"
 
       - name: Compile for the simulator
+        if: ${{ !inputs.ipa_only }}
         working-directory: app
         run: bash ../tooling/ios/build.sh --simulator --debug
 
@@ -139,6 +150,7 @@ jobs:
         run: bash ../tooling/ios/build.sh --release --no-codesign
 
   engine:
+    if: ${{ !inputs.ipa_only }}
     runs-on: macos-26
     timeout-minutes: 120
     defaults:
@@ -151,9 +163,9 @@ jobs:
       FLUTTER_SHA256: dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e
     steps:
       - name: Reject conflicting dispatch modes
-        if: ${{ inputs.regression_only && inputs.archive_only }}
+        if: ${{ (inputs.regression_only && inputs.archive_only) || (inputs.ipa_only && (inputs.regression_only || inputs.archive_only)) }}
         run: |
-          echo 'regression_only and archive_only cannot both be enabled' >&2
+          echo 'ipa_only cannot be combined with regression_only or archive_only' >&2
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
