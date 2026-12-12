@@ -226,7 +226,10 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
       begin(reply) { [weak self] id in
         guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
         let coreOwner = "settings:" + id.uuidString
-        guard self.enabled, self.pairing.hasRecord, !self.legacyPresent else { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
+        // 下载镜像走 GitHub，和「本机连接」开关无关，所以这一步只要求已配对。
+        // 挂载要连本机 10.7.0.1，才需要开关开着；那个判断在下面按 mount 分开做。
+        guard self.pairing.hasRecord, !self.legacyPresent else { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
+        if mount, !self.enabled { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
         guard !IOSPhoneControl.shared.hasActivePhoneTask else { return self.answer(false, code: "ERR_PHONE_BUSY") }
         if mount {
           // 下载和挂载要的网络正好相反：下载走 GitHub，得能连上它；挂载连的是本机
@@ -236,7 +239,7 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
             ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .cryptex : .personalized
           if !self.cache.hasFiles(ddiVariant) {
             let allowed = await self.ask(title: "下载本机开发者镜像？",
-              message: "约 16 MB，来自 DeveloperDiskImage 镜像仓库，逐个校验后存进本机。这一步只下载，不用连本机的隧道；下完再点一次这个按钮才会挂载。",
+              message: "约 16 MB，来自 DeveloperDiskImage 镜像仓库，下载完逐个校验哈希再存进本机。这一步只下载，不用连本机的隧道，也不用打开上面的开关；下完再点一次这个按钮才会挂载。",
               choices: [("download", "下载镜像"), ("cancel", "取消")])
             guard allowed == "download", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
             do {

@@ -243,9 +243,10 @@ class PhoneLinkSection extends ConsumerWidget {
             onPressed: canCheck ? () => run(PhoneLinkStep.check) : null,
           ),
         ),
-        if (status.enabled && paired)
-          // 下载和挂载要的网络相反：下载用 GitHub，挂载用把 10.7.0.1 绕回本机的隧道。
-          // 所以按钮跟着「镜像在不在本地」换，让人看得出现在是哪一步。
+        // 镜像这一块不跟「本机连接」开关挂钩：配对好了就该能下载。
+        // 下载走 GitHub，不碰隧道；挂载要连本机 10.7.0.1，那才需要开关和隧道。
+        // 原先这里套着 enabled && paired，开关没开整块都不显示，等于没做进去。
+        if (paired)
           ListPageRow(
             icon: AppIcons.download,
             title: l10n.iosPhoneLinkDdi,
@@ -257,11 +258,14 @@ class PhoneLinkSection extends ConsumerWidget {
             subtitleMaxLines: 4,
             trailing: mounted
                 ? DoneMark(label: l10n.iosPhoneLinkDdiMounted)
+                // 没下载过：只下载，不需要开关；下载好了：挂载才需要开关和隧道。
                 : FixButton(
                     label: status.ddiDownloaded
                         ? l10n.iosPhoneLinkDdiMount
                         : l10n.iosPhoneLinkDdiDownload,
-                    onPressed: canCheck ? () => run(PhoneLinkStep.mount) : null,
+                    onPressed: busy || faulted || (status.ddiDownloaded && !status.enabled)
+                        ? null
+                        : () => run(PhoneLinkStep.mount),
                   ),
           ),
         if (faulted)
