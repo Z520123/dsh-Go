@@ -41,8 +41,8 @@ struct Active {
     id: u64,
     /// 让正在跑的配对停下来的开关；被置起来就尽快收尾。
     cancelled: Arc<AtomicBool>,
-    /// 当前这一步的收尾句柄。取消时 abort 它，监听和读循环都会结束。
-    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// 跑这次配对的那个线程。取消时靠 cancelled 开关让它尽快收尾。
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 static ACTIVE: OnceLock<Mutex<Option<Active>>> = OnceLock::new();
@@ -88,20 +88,32 @@ impl Config {
 ///   - `pin`：六位数字，App 要显示给用户；
 ///   - `paired`：成功。带 `path`（若要求落盘）和 `pairing_base64`（内存里的那一份）；
 ///   - `failed`：失败，`detail` 说原因，`code` 给机器判断用。
-pub fn start(runtime: &tokio::runtime::Handle, config: Config, emit: PairEvent) -> Option<u64> {
+/// 起一次配对：自己开一个线程，在上面跑单线程运行时。
+///
+/// 单线程运行时不会自己转，必须 block_on 驱动；而配对要等用户去「设置」里
+/// 输数字，可能几分钟，不能占着调用方（Swift 主线程或别的运行时）。
+pub fn start(config: Config, emit: PairEvent) -> Option<u64> {
     let mut slot = active().lock().ok()?;
     if let Some(current) = slot.as_ref() {
-        if current.task.lock().map(|t| t.as_ref().is_some_and(|h| !h.is_finished())).unwrap_or(false) {
+        if current.thread.as_ref().is_some_and(|handle| !handle.is_finished()) {
             return None;
         }
     }
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let cancelled = Arc::new(AtomicBool::new(false));
-    let emit = Arc::new(emit);
     let stop = cancelled.clone();
-    // 直接在这个运行时上起任务：配对要活过 start 这一层，不能绑在调用线程的上下文里。
-    let task = runtime.spawn(run(id, config, stop, emit));
-    *slot = Some(Active { id, cancelled, task: Mutex::new(Some(task)) });
+    let emit = Arc::new(emit);
+    let thread = std::thread::Builder::new()
+        .name("dsh-phone-pair".into())
+        .stack_size(8 << 20)
+        .spawn(move || {
+            match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(runtime) => runtime.block_on(run(id, config, stop, emit)),
+                Err(_) => {}
+            }
+        })
+        .ok()?;
+    *slot = Some(Active { id, cancelled, thread: Some(thread) });
     Some(id)
 }
 
@@ -116,11 +128,6 @@ pub fn cancel(id: u64) -> bool {
         return false;
     }
     current.cancelled.store(true, Ordering::SeqCst);
-    if let Ok(mut task) = current.task.lock() {
-        if let Some(task) = task.take() {
-            task.abort();
-        }
-    }
     *slot = None;
     true
 }
@@ -137,6 +144,7 @@ fn finish(id: u64) {
 async fn run(id: u64, config: Config, cancelled: Arc<AtomicBool>, emit: Arc<PairEvent>) {
     let outcome = tokio::time::timeout(PAIRING_LIMIT, pair(&config, &cancelled, &*emit)).await;
     let event = match outcome {
+        // 成功时 pair() 已经发过 paired 事件，这里不再重复。
         Ok(Ok(())) => None,
         Ok(Err(failure)) => Some(failure),
         Err(_) => Some(Failure::new(
@@ -207,14 +215,25 @@ async fn pair(config: &Config, cancelled: &AtomicBool, emit: &PairEvent) -> Resu
     }));
 
     if cancelled.load(Ordering::SeqCst) {
-        return Ok(());
+        return Err(Failure::new("配对被取消了").code("pairing_cancelled"));
     }
 
-    // 等 iPhone 连过来。取消时靠 abort 结束这个 await。
-    let (stream, peer) = listener
-        .accept()
-        .await
-        .map_err(|error| Failure::new(format!("iPhone 没有连过来：{error}")).code("pairing_accept"))?;
+    // 等 iPhone 连过来。取消不能靠 abort（这个线程是自己起的），
+    // 所以每半秒看一次取消开关：被取消就立刻收摊，端口随之释放。
+    let (stream, peer) = loop {
+        if cancelled.load(Ordering::SeqCst) {
+            // 取消也必须留下一条收尾事件，否则 App 会一直等在 continuation 上。
+            return Err(Failure::new("配对被取消了").code("pairing_cancelled"));
+        }
+        match tokio::time::timeout(Duration::from_millis(500), listener.accept()).await {
+            Ok(Ok(accepted)) => break accepted,
+            Ok(Err(error)) => {
+                return Err(Failure::new(format!("iPhone 没有连过来：{error}")).code("pairing_accept"))
+            }
+            // 半秒内没人连：回到循环开头再看一眼取消开关。
+            Err(_) => continue,
+        }
+    };
     emit(json!({"event": "connected", "peer": peer.to_string()}));
 
     let mut host = PairableHost::new(RpPairingSocket::new_device(stream), info);
@@ -224,8 +243,10 @@ async fn pair(config: &Config, cancelled: &AtomicBool, emit: &PairEvent) -> Resu
     })
     .await
     .map_err(|error| match error {
-        // 用户取消、或者手机那边拒绝了：这是正常结局，不是故障，别当错误重试。
-        idevice::IdeviceError::CanceledByUser | idevice::IdeviceError::UserDeniedPairing => {
+        // 用户取消是正常结局，不是故障，别当错误重试。
+        // 注意 UserDeniedPairing 只在 idevice 的 lockdown 配对（feature = "pair"）里有，
+        // 这条走的是远程配对，编译时看不到那个变体，不能一起匹配。
+        idevice::IdeviceError::CanceledByUser => {
             Failure::new("配对被取消了").code("pairing_cancelled")
         }
         other => Failure::new(format!("配对没有完成：{other}")).code("pairing_refused"),

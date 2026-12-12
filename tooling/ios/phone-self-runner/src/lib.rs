@@ -361,21 +361,6 @@ pub extern "C" fn dsh_phone_xctest_stop(handle: u64) {
 /// 本机配对事件回调：`event_json` 只在回调期间有效，要留就自己拷。
 type PairCallback = extern "C" fn(*const c_char);
 
-/// 配对专用的运行时。配对要长时间等用户在「设置」里输数字，
-/// 不能占着 XCTest/CoreDevice 那条已经有人在用的运行时。
-/// 单线程足够：一次只服务一个配对。
-fn pair_runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .thread_name("dsh-phone-pair")
-            .enable_all()
-            .build()
-            .expect("the pairing runtime")
-    })
-}
-
 /// 开始一次本机配对：让这台 iPhone 把自己当成可配对主机，由 App 自己发邀请。
 ///
 /// `config_json`：`{"host_name": "DSH Go", "out_path": "...", "identity_path": "..."}`，
@@ -416,7 +401,7 @@ pub unsafe extern "C" fn dsh_phone_pair_start(
         }
     });
     // 在这个运行时上直接起配对任务：它要活过这次调用。
-    pair_host::start(pair_runtime().handle(), config, emit).unwrap_or(0)
+    pair_host::start(config, emit).unwrap_or(0)
 }
 
 /// 取消一次配对。编号对不上就什么都不做，免得误停新开的那一次。

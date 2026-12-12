@@ -336,8 +336,12 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
     switch await host.pair(hostName: "DSH Go") {
     case .success(let record): return .paired(record)
     case .failure(let why):
-      // 用户自己取消的，和超时撞上同一个字符串，一并当取消处理。
-      return why.contains("取消") ? .cancelled : .failed(code: "ERR_PHONE_PAIRING_FAILED", detail: why)
+      // 靠短码判断，不要猜文字：用户取消、超时、真的被拒绝是三种不同的结局。
+      let code = host.lastFailureCode
+      if code == "pairing_cancelled" || code == "pairing_timeout" {
+        return .cancelled
+      }
+      return .failed(code: "ERR_PHONE_PAIRING_FAILED", detail: why)
     }
   }
 

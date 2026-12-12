@@ -39,6 +39,8 @@ final class IOSPhonePairHost: NSObject {
   private var pairID: UInt64 = 0
   /// 广播出去的 Bonjour 服务。
   private var service: NetService?
+  /// 上一次失败的短码，取消和真出错靠它区分。
+  private(set) var lastFailureCode = ""
 
   /// 页面用的快照。不含配对文件本身。
   @objc func status() -> [String: Any] {
@@ -63,6 +65,7 @@ final class IOSPhonePairHost: NSObject {
     pin = ""
     detail = ""
     stage = .idle
+    lastFailureCode = ""
     // 主机身份存这里：有了它，iPhone 下次还认得出这个 App，不用每次重配。
     let identity = Self.supportDirectory.appendingPathComponent("pair-host-identity")
     let config: [String: Any] = ["host_name": hostName, "identity_path": identity.path]
@@ -170,6 +173,8 @@ final class IOSPhonePairHost: NSObject {
       settle(.success(record))
 
     case "failed":
+      // code 单独记下来，调用方靠它区分「用户取消」和真的出错，比猜文字可靠。
+      lastFailureCode = value["code"] as? String ?? "pairing_failed"
       settle(.failure(value["detail"] as? String ?? "配对失败"))
 
     default:
