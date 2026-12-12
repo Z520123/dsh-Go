@@ -413,15 +413,10 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
         }
         // 中转会 302 到别的主机，所以不能要求响应的 URL 和请求的一模一样；
         // 字节对不对由后面的 SHA-256 说了算。
-        if http.statusCode == 200, offset > 0 {
-          // 这个源把 Range 忽略了，整份从头回来：手上那半截作废，重来。
-          // ftruncate 只截文件，描述符的偏移还停在原处，必须一起挪回 0，
-          // 否则接着写会在开头留一段空洞。
-          guard ftruncate(file, 0) == 0, lseek(file, 0, SEEK_SET) == 0 else {
-            throw IOSPhoneDDIError.cache
-          }
-          offset = 0
-        } else if http.statusCode != 206 && http.statusCode != 200 {
+        // 只有 206 才是我们要的那一段。200 说明这个源不认 Range、整份从头回来；
+        // 不能清零重来——那样会把别的源已经下好的字节抹掉，进度就永远在
+        // 「刚下几百 K 就被清零」里打转。直接当失败，换下一个源。
+        guard http.statusCode == 206 else {
           throw IOSPhoneDDIError.unavailable
         }
         // 一块一块地收：收到就写，断在哪算哪。
