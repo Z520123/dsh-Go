@@ -236,10 +236,11 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
       begin(reply) { [weak self] id in
         guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
         let coreOwner = "settings:" + id.uuidString
-        // 下载镜像走 GitHub，和「本机连接」开关无关，所以这一步只要求已配对。
-        // 挂载要连本机 10.7.0.1，才需要开关开着；那个判断在下面按 mount 分开做。
-        guard self.pairing.hasRecord, !self.legacyPresent else { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
-        if mount, !self.enabled { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
+        // 下载镜像只走 GitHub，不碰配对凭据、不碰隧道、不碰开关，所以纯下载这一步不查配对。
+        // checkConnection（连隧道）和真挂载才要配对，分别在下面各自的位置查。
+        if !mount {
+          guard self.pairing.hasRecord, !self.legacyPresent else { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
+        }
         guard !IOSPhoneControl.shared.hasActivePhoneTask else { return self.answer(false, code: "ERR_PHONE_BUSY") }
         if mount {
           // 下载和挂载要的网络正好相反：下载走 GitHub，得能连上它；挂载连的是本机
@@ -261,6 +262,11 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
             } catch { return self.answer(false, code: self.safeCode(error)) }
             guard self.current(id) else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
             return self.answer(true)
+          }
+          // 纯下载（上面 hasFiles 为 false 的分支）已经 return，不碰配对和开关。
+          // 走到这里说明镜像齐了，是「真挂载」：这才要求配对、开关和隧道。
+          guard self.pairing.hasRecord, !self.legacyPresent, self.enabled else {
+            return self.answer(false, code: "ERR_PHONE_LINK_DISABLED")
           }
           let allowed = await self.ask(title: "挂载本机开发者镜像？",
             message: "镜像已经下载好了。这一步要连本机 10.7.0.1，请把绕回本机的那条隧道开着。会向 Apple 请求本机个性化，再挂载到这台手机；不会卸载或替换其他正在使用的镜像。",

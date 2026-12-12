@@ -154,6 +154,10 @@ class PhoneLinkSection extends ConsumerWidget {
     );
     final canCheck = status.enabled && paired && !busy && !faulted;
     final mounted = status.lastCheckChecks['ddiMounted'] ?? false;
+    // 下载镜像只走 GitHub，不碰配对凭据、不碰隧道，不该被「没配对」挡住。
+    // 挂载才要配对 + 开关 + 隧道，那些条件放在按钮的 onPressed 里单独判。
+    final canDownload = !busy && !faulted && !status.ddiDownloaded;
+    final canMount = !busy && !faulted && status.ddiDownloaded && paired && status.enabled;
 
     return ListPageCard(
       title: l10n.iosPhoneLinkTitle,
@@ -243,31 +247,29 @@ class PhoneLinkSection extends ConsumerWidget {
             onPressed: canCheck ? () => run(PhoneLinkStep.check) : null,
           ),
         ),
-        // 镜像这一块不跟「本机连接」开关挂钩：配对好了就该能下载。
-        // 下载走 GitHub，不碰隧道；挂载要连本机 10.7.0.1，那才需要开关和隧道。
-        // 原先这里套着 enabled && paired，开关没开整块都不显示，等于没做进去。
-        if (paired)
-          ListPageRow(
-            icon: AppIcons.download,
-            title: l10n.iosPhoneLinkDdi,
-            subtitle: mounted
-                ? l10n.iosPhoneLinkDdiHint
-                : status.ddiDownloaded
-                    ? l10n.iosPhoneLinkDdiDownloaded
-                    : l10n.iosPhoneLinkDdiHint,
-            subtitleMaxLines: 4,
-            trailing: mounted
-                ? DoneMark(label: l10n.iosPhoneLinkDdiMounted)
-                // 没下载过：只下载，不需要开关；下载好了：挂载才需要开关和隧道。
-                : FixButton(
-                    label: status.ddiDownloaded
-                        ? l10n.iosPhoneLinkDdiMount
-                        : l10n.iosPhoneLinkDdiDownload,
-                    onPressed: busy || faulted || (status.ddiDownloaded && !status.enabled)
-                        ? null
-                        : () => run(PhoneLinkStep.mount),
-                  ),
-          ),
+        // 镜像这一块不跟「本机连接」开关挂钩，也不跟配对挂钩：下载只走 GitHub，
+        // 配对好没好都能先下。挂载才要配对 + 开关 + 隧道，所以挂载按钮单独看
+        // canMount。这样「保存的凭据读不出来」时也能先把镜像下下来。
+        ListPageRow(
+          icon: AppIcons.download,
+          title: l10n.iosPhoneLinkDdi,
+          subtitle: mounted
+              ? l10n.iosPhoneLinkDdiHint
+              : status.ddiDownloaded
+                  ? l10n.iosPhoneLinkDdiDownloaded
+                  : l10n.iosPhoneLinkDdiHint,
+          subtitleMaxLines: 4,
+          trailing: mounted
+              ? DoneMark(label: l10n.iosPhoneLinkDdiMounted)
+              : FixButton(
+                  label: status.ddiDownloaded
+                      ? l10n.iosPhoneLinkDdiMount
+                      : l10n.iosPhoneLinkDdiDownload,
+                  onPressed: status.ddiDownloaded
+                      ? (canMount ? () => run(PhoneLinkStep.mount) : null)
+                      : (canDownload ? () => run(PhoneLinkStep.mount) : null),
+                ),
+        ),
         if (faulted)
           ListPageRow(
             icon: AppIcons.warning,
