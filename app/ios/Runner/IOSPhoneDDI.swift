@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Darwin
+import zlib
 
 enum IOSPhoneDDIError: String, Error {
   case unavailable = "ERR_PHONE_DDI_DOWNLOAD"
@@ -389,21 +390,88 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
     directory.remove(partial)
   }
 
+  /// plist 整份下：文本文件会被 CDN gzip，而 URLSession 强制发 gzip 头、禁不掉，
+  /// gzip + Range 会把总长错报成压缩后大小，续传永远 416。所以不带 Range 整份下，
+  /// URLSession 自动解压成明文，长度对上就写盘。若 URLSession 没解压，就手动 gunzip。
+  private func downloadWhole(to file: Int32) async throws {
+    for source in sources {
+      var request = URLRequest(url: source)
+      request.timeoutInterval = 60
+      do {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { continue }
+        // URLSession 自动解压 gzip 时 data 是明文；没解压时用 gzip 兜底解。
+        let plain: Data
+        if data.count == asset.bytes {
+          plain = data
+        } else if let gunzipped = Self.gunzip(data), gunzipped.count == asset.bytes {
+          plain = gunzipped
+        } else {
+          continue
+        }
+        guard ftruncate(file, 0) == 0, lseek(file, 0, SEEK_SET) == 0 else {
+          throw IOSPhoneDDIError.cache
+        }
+        try Self.append(plain, to: file)
+        progress(Int64(plain.count))
+        return
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        continue
+      }
+    }
+    throw IOSPhoneDDIError.unavailable
+  }
+
+  /// gzip 解压（windowBits = 15+16，让 zlib 自己识别 gzip 头）。
+  private static func gunzip(_ data: Data) -> Data? {
+    var stream = z_stream()
+    guard inflateInit2_(&stream, 15 + 16, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+      return nil
+    }
+    defer { inflateEnd(&stream) }
+    var out = Data()
+    var input = data
+    let chunk = 64 * 1024
+    var buffer = [UInt8](repeating: 0, count: chunk)
+    input.withUnsafeMutableBytes { raw in
+      stream.next_in = raw.bindMemory(to: UInt8.self).baseAddress
+      stream.avail_in = uInt(raw.count)
+    }
+    while true {
+      buffer.withUnsafeMutableBytes { raw in
+        stream.next_out = raw.bindMemory(to: UInt8.self).baseAddress
+        stream.avail_out = uInt(raw.count)
+      }
+      let status = inflate(&stream, Z_NO_FLUSH)
+      let produced = chunk - Int(stream.avail_out)
+      if produced > 0 {
+        buffer.withUnsafeBytes { raw in
+          out.append(contentsOf: raw.prefix(produced))
+        }
+      }
+      if status == Z_STREAM_END { break }
+      if status != Z_OK { return nil }
+    }
+    return out
+  }
+
   /// 边收边写：每收到一块就立刻落盘，断了下次从磁盘已有的字节接着要。
-  ///
-  /// 不能等整段收完再写。这条线路会在收了几百 KB 的时候把连接掐掉，
-  /// 那时 `data(for:)` 直接抛错，这一段已收到的字节全没了，
-  /// 于是进度永远停在原地——就是「下几百 K 就自己停了」。
   ///
   /// 失败判定看「连续多少次一个字节都没推进」，而不是「失败次数」。
   /// 断开重连是从断点继续的，只要每次都多收一点就不算失败。
   private func download(to file: Int32, from start: Int64) async throws {
-    // 从磁盘上已有的字节接上：这才是断点续传。
+    // plist 是文本、会被 CDN gzip，走上面的整份下路径（URLSession 自动解压）。
+    if asset.filename.hasSuffix(".plist") {
+      try await downloadWhole(to: file)
+      return
+    }
+    // 从磁盘上已有的字节接上：这才是断点续传。dmg/trustcache 是二进制、不 gzip。
     var offset = start
     var failures = 0
     var cursor = 0
-    // 有些源会把文件总长报错（gh-proxy 把 gzip 压缩后的大小当成了真实大小），
-    // 续传要 bytes=524288- 时永远回 416。这种源再试也是白搭，永久拉黑，
+    // 有些源会把文件总长报错，续传永远 416。这种源再试也是白搭，永久拉黑，
     // 别让它占轮换名额、把「连续没推进」的计数白白烧掉。
     var blacklisted = Set<Int>()
     while offset < asset.bytes {
@@ -421,22 +489,15 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
       var request = URLRequest(url: source)
       // 从磁盘上已经有的位置开始要，一路到底：让服务器一直发，
       // 由我们自己决定什么时候停，而不是每 256 KB 重新握一次手。
+      // dmg/trustcache 是二进制，不 gzip，Range 分段续传安全。
       request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
-      // 关键：禁止压缩。URLSession 对 request 级的 Accept-Encoding 会尊重，
-      // 但对 session.httpAdditionalHeaders 里的同一头会无视、自己加 gzip。
-      // 一旦服务器把 .plist 压成 gzip，总长就错报，续传永远 416。
-      request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
       request.timeoutInterval = 60
       do {
-        // 用 data(for:) 而不是 bytes(for:)：项目里其余网络请求都用 data(for:)，
-        // bytes(for:) 是 iOS 15 流式 API，忽略 request.timeoutInterval、对
-        // Accept-Encoding 头行为异常，第一次调用就可能抛错，正是「0字节瞬间失败」。
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
           throw IOSPhoneDDIError.unavailable
         }
-        // 416 = 这个源认为文件总长 ≤ 当前 offset（多半把 gzip 压缩后的大小
-        // 当成了真实大小），再要也永远是 416。永久拉黑这个源，换下一个。
+        // 416 = 这个源认为文件总长 ≤ 当前 offset，再要也永远是 416。永久拉黑。
         if http.statusCode == 416 {
           blacklisted.insert(idx)
           cursor += 1
@@ -448,11 +509,6 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
         // 不能清零重来——那样会把别的源已经下好的字节抹掉，进度就永远在
         // 「刚下几百 K 就被清零」里打转。直接当失败，换下一个源。
         guard http.statusCode == 206 else {
-          throw IOSPhoneDDIError.unavailable
-        }
-        // 兜底：如果服务器还是压了 gzip（Content-Encoding: gzip），总长会错报。
-        // 这时即使拿到 206 也不可信，直接当失败换源，别把压缩字节写进磁盘。
-        if http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased().contains("gzip") == true {
           throw IOSPhoneDDIError.unavailable
         }
         // 段太大（服务器把整份都发回来了）时，只取还缺的部分，别超写。
