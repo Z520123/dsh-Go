@@ -98,13 +98,36 @@ final class IOSPhoneDDICache {
             "variant": variant.rawValue, "imageDownloaded": hasFiles(variant)]
   }
 
-  /// Every pinned file of this variant is already on disk. Existence only: Rust
-  /// still verifies each byte before anything is mounted. Used to keep the
-  /// download, which needs GitHub, apart from the mount, which needs the tunnel.
+  /// 删掉这个变体已下载的全部镜像文件，下次点下载就是干净的从头来。
+  /// 下载失败留下的临时文件由 defer 自己清，这里管的是已经发布成正式名的那些：
+  /// 大小或哈希对不上时，用户得有办法把它清掉重来，而不是一直卡在「下过了但用不了」。
+  func discard(_ variant: Variant) {
+    let directory = root.appendingPathComponent(variant.rawValue, isDirectory: true)
+    for asset in Self.assets(variant) {
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent(asset.filename))
+      // 断点文件和中间文件一起清：留着的话下次会从一段来路不明的字节接着下。
+      // 断点是 .download-<名字>.part，中间文件是 .download-<名字>。
+      let base = ".download-" + asset.filename
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent(base))
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent(base + ".part"))
+    }
+    verified.remove(variant)
+  }
+
+  /// Every pinned file of this variant is already on disk. Size is checked, not
+  /// only presence: a half file exists too. Rust still verifies every byte before
+  /// anything is mounted. Used to keep the download, which needs GitHub, apart
+  /// from the mount, which needs the tunnel.
   func hasFiles(_ variant: Variant) -> Bool {
     let directory = root.appendingPathComponent(variant.rawValue, isDirectory: true)
-    return Self.assets(variant).allSatisfy {
-      FileManager.default.fileExists(atPath: directory.appendingPathComponent($0.filename).path)
+    return Self.assets(variant).allSatisfy { asset in
+      let url = directory.appendingPathComponent(asset.filename)
+      guard let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 else {
+        return false
+      }
+      // 光看文件在不在不够：半截文件也在。大小对上才算下齐了，
+      // 内容对不对由 prepare 里的 SHA-256 兜底，这里挡掉一眼可见的残缺。
+      return size == asset.bytes
     }
   }
 
@@ -141,8 +164,10 @@ final class IOSPhoneDDICache {
       if cached == true {
         completed += asset.bytes; report(completed, total: total, id: preparation, sink: progress); continue
       }
-      let temporary = ".download-" + UUID().uuidString
-      defer { directory.remove(temporary) }
+      // 临时文件按文件名固定：上次下到哪，这次就从哪接着要。
+      // 用随机名的话，断一次就找不回已经下好的字节，等于永远从头开始。
+      // 失败时不删它，成功发布或明确放弃时才清。
+      let temporary = ".download-" + asset.filename
       let before = completed
       let transfer = IOSPhoneDDITransfer(sources: Self.source(variant, asset: asset), directory: directory, temporary: temporary,
         asset: asset, progress: { [weak self] received in
@@ -275,6 +300,14 @@ private final class IOSPhoneDDIDirectory: @unchecked Sendable {
     return output
   }
 
+  /// 打开用于续写：文件在就接着写（不截断），不在就新建。
+  /// 和 create 的区别就是去掉 O_EXCL —— 那是断点续传必须有的一步。
+  func createOrOpen(_ temporary: String) throws -> Int32 {
+    let output = openat(descriptor, temporary, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard output >= 0 else { throw IOSPhoneDDIError.cache }
+    return output
+  }
+
   func publish(_ temporary: String, as name: String) throws {
     guard renameat(descriptor, temporary, descriptor, name) == 0, fsync(descriptor) == 0 else {
       throw IOSPhoneDDIError.cache
@@ -315,13 +348,16 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
 
   func run() async throws {
     let partial = temporary + ".part"
-    // 上一次中断留下的半截先删掉：create 用的是 O_EXCL，留着它只会让每次重试都失败。
-    directory.remove(partial)
-    defer { directory.remove(partial) }
-    let file = try directory.create(partial)
+    // 接着上次下完的地方继续，不删：这条线路会在收了几百 KB 时把连接掐掉，
+    // 每断一次就从头来，就永远下不完。partial 里已经有的字节就是断点。
+    // O_CREAT 不带 O_EXCL，文件在就打开它接着写。
+    let file = try directory.createOrOpen(partial)
+    // 打开时偏移在 0，直接写会覆盖已有的字节。先挪到末尾，接着往后写。
+    let resumed = lseek(file, 0, SEEK_END)
     do {
-      try await download(to: file)
+      try await download(to: file, from: resumed > 0 ? Int64(resumed) : 0)
     } catch {
+      // 失败时**不删** partial：留着下次接着下。真正的坏文件由校验兜底。
       close(file)
       throw error
     }
@@ -330,12 +366,22 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
     // 下齐了才校验并发布；任何一个字节不对都是 ERR_PHONE_DDI_INTEGRITY。
     let input = open(partial, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
     guard input >= 0 else { throw IOSPhoneDDIError.cache }
-    defer { close(input) }
     directory.remove(temporary)
     let output = try directory.create(temporary)
     defer { close(output) }
-    _ = try IOSPhoneDDICache.verifyDescriptor(input, asset: asset, copyTo: output)
+    // 校验不过会抛 ERR_PHONE_DDI_INTEGRITY，这时 partial 也留着没意义：
+    // 大小或哈希不对，下次也得重下，删掉免得占地方。
+    do {
+      _ = try IOSPhoneDDICache.verifyDescriptor(input, asset: asset, copyTo: output)
+    } catch {
+      close(input)
+      directory.remove(partial)
+      throw error
+    }
+    close(input)
     guard fsync(output) == 0 else { throw IOSPhoneDDIError.cache }
+    // 发布成功后 partial 就多余了。
+    directory.remove(partial)
   }
 
   /// 边收边写：每收到一块就立刻落盘，断了下次从磁盘已有的字节接着要。
@@ -346,8 +392,9 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
   ///
   /// 失败判定看「连续多少次一个字节都没推进」，而不是「失败次数」。
   /// 断开重连是从断点继续的，只要每次都多收一点就不算失败。
-  private func download(to file: Int32) async throws {
-    var offset: Int64 = 0
+  private func download(to file: Int32, from start: Int64) async throws {
+    // 从磁盘上已有的字节接上：这才是断点续传。
+    var offset = start
     var failures = 0
     var which = 0
     while offset < asset.bytes {
@@ -368,7 +415,11 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
         // 字节对不对由后面的 SHA-256 说了算。
         if http.statusCode == 200, offset > 0 {
           // 这个源把 Range 忽略了，整份从头回来：手上那半截作废，重来。
-          guard ftruncate(file, 0) == 0 else { throw IOSPhoneDDIError.cache }
+          // ftruncate 只截文件，描述符的偏移还停在原处，必须一起挪回 0，
+          // 否则接着写会在开头留一段空洞。
+          guard ftruncate(file, 0) == 0, lseek(file, 0, SEEK_SET) == 0 else {
+            throw IOSPhoneDDIError.cache
+          }
           offset = 0
         } else if http.statusCode != 206 && http.statusCode != 200 {
           throw IOSPhoneDDIError.unavailable
