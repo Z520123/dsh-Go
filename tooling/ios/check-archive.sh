@@ -27,8 +27,12 @@ xcodebuild archive -workspace app/ios/Runner.xcworkspace -scheme Runner -configu
 status=$?
 tail -5 "$log"
 if [ "$status" -ne 0 ]; then
-  grep -E 'error:|\(Xcode\):|\*\* ARCHIVE' "$log" | awk '!seen[$0]++' | head -8 | cut -c1-600 \
+  grep -E 'error:|\(Xcode\):|\*\* ARCHIVE|Command PhaseScriptExecution|Command CompileC|Command CompileSwift|fatal' "$log" \
+    | awk '!seen[$0]++' | head -25 | cut -c1-600 \
     | sed -e 's/%/%25/g' -e 's/^/::error title=archive::/'
+  echo "::group::last 120 lines of the xcodebuild log"
+  tail -120 "$log" | cut -c1-500 | sed -e 's/%/%25/g'
+  echo "::endgroup::"
   exit 1
 fi
 
