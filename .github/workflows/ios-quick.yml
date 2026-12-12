@@ -44,19 +44,24 @@ jobs:
       - name: Compile for a device, unsigned
         working-directory: app
         run: bash ../tooling/ios/build.sh --release --no-codesign
-      - name: Show the Xcode log when the build failed
+      - name: Show the real Xcode error
         if: failure()
         working-directory: app
         run: |
-          # flutter 失败时只给一句「需要 Development Team」，真正的编译错误被它吞了。
-          # 这里把 Xcode 自己的日志抽出来，只看带文件和行列号的行。
-          log="$(find . ../ -maxdepth 4 -name '*.log' -newermt '-30 minutes' 2>/dev/null | head -5)"
-          echo "候选日志: $log"
-          for f in $log; do
-            echo "=== $f ==="
-            grep -E ':[0-9]+:[0-9]+: (error|warning):' "$f" | head -40 || true
-          done
-          echo "=== 构建目录 ==="
+          # flutter 只会说一句「需要 Development Team」，真正的编译错误被它吃掉了。
+          # 这里直接用 xcodebuild 编一次，把它的原话全部打出来。
+          echo "=== 直接让 Xcode 编一遍 ==="
+          set +e
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
+            -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            -destination 'generic/platform=iOS' \
+            build 2>&1 | tee /tmp/xcode.log | tail -60
+          echo "=== 带文件和行列号的错误 ==="
+          grep -E ':[0-9]+:[0-9]+: (error|warning):' /tmp/xcode.log | head -40 || true
+          echo "=== 所有 error 行 ==="
+          grep -iE 'error' /tmp/xcode.log | head -20 || true
+          echo "=== 产物目录 ==="
           ls -la build/ios/iphoneos/ 2>/dev/null || echo "没有 iphoneos 产物目录"
       - name: Pack the unsigned app
         run: |
