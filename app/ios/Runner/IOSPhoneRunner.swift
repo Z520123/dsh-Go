@@ -219,8 +219,24 @@ final class IOSPhoneRunner {
       guard live(), consent.isGranted else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
       guard selfRunner.mayUseMacFallback else { return .failure(IOSPhoneSelfRunnerError.faulted.message) }
       let inProcess = IOSPhoneInProcess.shared
+      if !inProcess.developerFrameworksAvailable {
+        // The in-process session reads XCTest out of /System/Developer, which only
+        // exists once a developer disk image is mounted. Mounting needs a pairing
+        // record and the developer connection switch, both from the settings page.
+        guard link.enabled, IOSPhonePairingStore.shared.hasRecord else {
+          return .failure("应用内自动化读的是开发者镜像里的系统框架，这台手机还没挂镜像。挂载镜像需要先在设置里启用开发者连接并保存配对凭据，完成后再打开这个开关。")
+        }
+        let mounted = await core.prepare(ownerID: ownerID, allowDDIMount: true, current: live)
+        guard live() else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+        if case .failure(let failure) = mounted {
+          return .failure("挂载开发者镜像失败：" + failure.code + "。可以到设置里手动点「准备镜像」后再试。")
+        }
+        // The image stays mounted system-wide; the CoreDevice session that
+        // mounted it does not, and must not hold the daemon the session wants.
+        core.stop(ownerID: ownerID)
+      }
       guard inProcess.developerFrameworksAvailable else {
-        return .failure("这台设备上加载不到开发者框架，应用内自动化用不了。可以在设置里关掉它，改用开发者连接。")
+        return .failure("开发者镜像已挂载，但系统框架仍然加载不到。可以到设置里关掉应用内自动化，改用开发者连接。")
       }
       do { _ = try await inProcess.prepare() }
       catch { return .failure("应用内自动化没有开启：\(error)。系统弹窗出现时要允许，之后再发起。") }
