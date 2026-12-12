@@ -81,12 +81,15 @@ final class IOSPhoneDDICache {
     // unreachable from that state. Every byte is still checked against the
     // pinned SHA-256 below, so a wrong body fails as ERR_PHONE_DDI_INTEGRITY.
     //
-    // 两个源轮流试：这条网络对长连接不客气，直连和这个中转都会随机把连接掐掉，
+    // 两个源轮流试：这条网络对长连接不客气，直连和中转都会随机把连接掐掉，
     // 谁先答应就用谁。字节仍然逐个校验，换源不降低要求。
+    // 注意：不能用 gh-proxy.com —— 它把 .plist 强制 gzip 压缩、把总长报成压缩后的
+    // 大小，续传要 bytes=524288- 时直接 416，这正是「下到 512K 就退出来」的根因。
+    // ghproxy.net 实测对 .plist 和 .dmg 都正确报总长、支持 Range 续传、不压缩。
     let path = "doronz88/DeveloperDiskImage/\(sourceCommit)/PersonalizedImages/\(directory)/\(asset.filename)"
     return [
       URL(string: "https://raw.githubusercontent.com/\(path)")!,
-      URL(string: "https://gh-proxy.com/https://raw.githubusercontent.com/\(path)")!,
+      URL(string: "https://ghproxy.net/https://raw.githubusercontent.com/\(path)")!,
     ]
   }
 
@@ -396,11 +399,23 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
     // 从磁盘上已有的字节接上：这才是断点续传。
     var offset = start
     var failures = 0
-    var which = 0
+    var cursor = 0
+    // 有些源会把文件总长报错（gh-proxy 把 gzip 压缩后的大小当成了真实大小），
+    // 续传要 bytes=524288- 时永远回 416。这种源再试也是白搭，永久拉黑，
+    // 别让它占轮换名额、把「连续没推进」的计数白白烧掉。
+    var blacklisted = Set<Int>()
     while offset < asset.bytes {
       try Task.checkCancellation()
       let start = offset
-      let source = sources[which % sources.count]
+      let idx = cursor % sources.count
+      if blacklisted.contains(idx) {
+        cursor += 1
+        if blacklisted.count >= sources.count {
+          throw IOSPhoneDDIError.unavailable
+        }
+        continue
+      }
+      let source = sources[idx]
       var request = URLRequest(url: source)
       // 从磁盘上已经有的位置开始要，一路到底：让服务器一直发，
       // 由我们自己决定什么时候停，而不是每 256 KB 重新握一次手。
@@ -410,6 +425,13 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
           throw IOSPhoneDDIError.unavailable
+        }
+        // 416 = 这个源认为文件总长 ≤ 当前 offset（多半把 gzip 压缩后的大小
+        // 当成了真实大小），再要也永远是 416。永久拉黑这个源，换下一个。
+        if http.statusCode == 416 {
+          blacklisted.insert(idx)
+          cursor += 1
+          continue
         }
         // 中转会 302 到别的主机，所以不能要求响应的 URL 和请求的一模一样；
         // 字节对不对由后面的 SHA-256 说了算。
@@ -446,13 +468,13 @@ private final class IOSPhoneDDITransfer: @unchecked Sendable {
         // 收完了就到头了；没到说明这条流断在半路，回去再要。
         if offset >= asset.bytes { break }
         failures = offset > start ? 0 : failures + 1
-        which += 1
+        cursor += 1
       } catch is CancellationError {
         throw CancellationError()
       } catch {
         // 已经写下去的不回退：下一次从 offset 接着要。
         failures = offset > start ? 0 : failures + 1
-        which += 1
+        cursor += 1
         if failures > Self.attempts { throw error }
         try await Task.sleep(nanoseconds: 1_000_000_000)
       }
