@@ -6,6 +6,7 @@ iOS 端上 CoreDevice 与 XCTest 共用的单实例 Rust 原生组件（同源 R
 
 - **CoreDevice（默认）**：PNG 截图（直接 capture 或同隧道 DVT）、应用列表与启动、有界 HID 触摸/键盘/粘贴。
 - **XCTest（可选增强）**：需 iOS 17+、开发者模式、RP 配对记录、LocalDevVPN 回环（`10.7.0.1`）与已签名安装的 PhoneRunner；若系统弹出 **Enable UI Automation**，须用户在手机锁屏亲自输入密码，绝不传给 App 或日志。
+- **进程内 XCTest（iOS 18+，Poki 移植）**：需要走 XCTest 路线时优先由 [IOSPhoneInProcess.swift](../../../app/ios/Runner/IOSPhoneInProcess.swift) 在本 App 进程内打开会话，不需要签名安装 PhoneRunner。本库继续负责 CoreDevice、配对/DDI 个性化挂载和旧 XCTest 路线。
 - 本库不自行选路、不跨路线重试，也不构成终端权限 UI（授权由 Swift 宿主控制）。
 
 ## 构建、许可与验证

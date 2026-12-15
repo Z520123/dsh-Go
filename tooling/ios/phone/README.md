@@ -4,7 +4,7 @@ iOS `mcp__phone__*` 工具插件（`runtime/ios/phone/plugin.mjs` + 原生 `IOSP
 
 ## 能力与目录差异
 
-- 默认经 CoreDevice 提供读屏（OCR，非无障碍树）与启动应用；无 HID/显示能力时拒绝输入，不自动切换或重放不确定动作；XCTest 需单独启用；每次调用均需独立原生前台批准。
+- 默认经 CoreDevice 提供读屏（OCR，非无障碍树）与启动应用；无 HID/显示能力时拒绝输入，不自动切换或重放不确定动作；XCTest 需单独启用，iOS 18+ 优先使用本 App 进程内 XCTest（[IOSPhoneInProcess.swift](../../../app/ios/Runner/IOSPhoneInProcess.swift)），旧系统使用签名 PhoneRunner；每次调用均需独立原生前台批准。
 - `runtime/ios/phone/catalog.json`（固定 SHA-256 由 `check-catalog.py` 校验）保留与 Android 共用的 13 个工具 schema，剔除 5 个 Android 专属工具（`android_shell`、`diagnostics`、`calendar_list`、`run`、`task`），并通过 `descriptions.mjs` 提供 iOS 专属描述（缺描述则注册失败，`background: true` 不支持）。
 - 系统动作仅覆盖日历编辑、拨号确认、短信草稿、系统分享、Apple Maps 目的地导航与 DSH Go 设置页；不支持闹钟/计时器、GCJ-02 坐标或后台读取剪贴板。
 

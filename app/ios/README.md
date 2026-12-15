@@ -47,7 +47,7 @@ python3 tooling/ios/tests/guest-admission.test.py -v
 - **后台与通知**：退后台后系统很快暂停引擎，回前台监听失效则自动重启；iOS 26+ 支持 `BGContinuedProcessingTask` 延长运行中回合。未接 APNs，通知仅在 App 运行时送达。
 - **宠物 PiP、小组件与实时活动**：App 外宠物走系统画中画（[tooling/ios/pet-overlay-tests/README.md](../../tooling/ios/pet-overlay-tests/README.md)）；`CompanionWidget` 扩展提供桌面小组件与锁屏/灵动岛实时活动（iOS 16.2+），经专用共享 Keychain 组传递只读快照（与凭据/配对隔离）。
 - **工具能力**：
-  - `mcp__phone__*`（13 项共用目录，[tooling/ios/phone/README.md](../../tooling/ios/phone/README.md)）：默认本机 CoreDevice（查询/启动应用 + OCR 读屏），XCTest 为可选增强（[tooling/ios/phone-self-runner/README.md](../../tooling/ios/phone-self-runner/README.md)）；首次 30 分钟任务授权 + 逐次原生前台确认，敏感输入交还用户。
+  - `mcp__phone__*`（13 项共用目录，[tooling/ios/phone/README.md](../../tooling/ios/phone/README.md)）：默认本机 CoreDevice（查询/启动应用 + OCR 读屏）；XCTest 为可选增强（[tooling/ios/phone-self-runner/README.md](../../tooling/ios/phone-self-runner/README.md)），在需要走 XCTest 路线时 iOS 18+ 优先使用本 App 进程内的 XCTest（[IOSPhoneInProcess.swift](Runner/IOSPhoneInProcess.swift)，Poki 移植），不需要另装 PhoneRunner；旧系统仍使用签名 PhoneRunner。首次 30 分钟任务授权 + 逐次原生前台确认，敏感输入交还用户。
   - `mcp__browser__*`：独立 `WKWebView` 与 content world，按站点首次批准，拒绝填充密码/支付框。
   - `mcp__system__*`：提醒事项、联系人、选图、定位与图片 OCR，仅前台且逐次确认。
   - Siri/快捷指令（iOS 16+）：唤起并聚焦输入框，不自动发送。

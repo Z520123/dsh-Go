@@ -20,6 +20,8 @@
 | `mountDDI` | 无 | 前台确认；已有可用 DDI 时直接复用并上报 `ddiMounted = true`；否则校验缓存（缺失时下载）并个性化挂载，不抢占已有不兼容镜像 |
 | `cancelPreparation` | 无 | 取消当前设置操作对应的 native owner |
 
+启用 XCTest 后，iOS 18+ 优先由 `IOSPhoneInProcess` 在本 App 进程内打开 XCTest 会话（`app/ios/Runner/IOSPhoneInProcess.swift`、`app/ios/Runner/PhoneInProcess/`），不要求另装 PhoneRunner；旧系统或进程内路线不可用时仍使用签名 PhoneRunner。设置通道、确认和审批契约不变。`buildAvailable` 仍表示原生组件（CoreDevice / 旧 runner）可用，不代表进程内路线可用。
+
 ## 2. 状态字段与连接语义
 
 - 关键状态：`enabled`、`xctestEnabled`、`buildAvailable`（含 native 且 iOS 17+）、`defaultBackend`（固定 `coredevice`）、`appRoutes`、`pairing.{present, storage, code}`、`legacyPairingNeedsMigration`、`connection.{phase, stage, checks, capabilities, code, variant}`、`connected`、`lastCheck`、`ddiCache.{catalogId, downloading, verifiedThisProcess, cachedVariants, readyToMount}`、`operationPending`、`progress`、`clipboard`、`consent`。
