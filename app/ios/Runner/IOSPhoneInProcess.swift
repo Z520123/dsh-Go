@@ -96,19 +96,32 @@ final class IOSPhoneInProcess {
   }
 
   func close(ownerID: String) {
-    queue.async {
-      let native = PKInProcess.shared()
-      if self.preparedGeneration != nil || native.generation() != 0 {
-        _ = native.close()
+    queue.async { self.closeNow() }
+  }
+
+  /// Waits for the session teardown before another backend starts, so two
+  /// automation sessions never own the phone at the same time.
+  func closeAndWait(ownerID: String) async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      queue.async {
+        self.closeNow()
+        continuation.resume()
       }
-      self.preparedGeneration = nil
-      self.observation.invalidate()
-      self.observedBundleID = nil
-      self.elements = [:]
-      self.screenshotMetrics = nil
-      self.inputBinding = nil
-      self.activeContext = nil
     }
+  }
+
+  private func closeNow() {
+    let native = PKInProcess.shared()
+    if preparedGeneration != nil || native.generation() != 0 {
+      _ = native.close()
+    }
+    preparedGeneration = nil
+    observation.invalidate()
+    observedBundleID = nil
+    elements = [:]
+    screenshotMetrics = nil
+    inputBinding = nil
+    activeContext = nil
   }
 
   func activateApp(_ bundle: String) async -> Bool {

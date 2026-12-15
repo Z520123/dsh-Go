@@ -224,6 +224,12 @@ final class IOSPhoneRunner {
         do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
       }
       guard live(), selfRunner.mayUseMacFallback else { return .failure(IOSPhoneSelfRunnerError.faulted.message) }
+      inProcessActive = false
+      await inProcess.closeAndWait(ownerID: ownerID)
+      guard live(), consent.isGranted else {
+        core.stop(ownerID: ownerID)
+        return .failure(IOSPhoneSelfRunnerError.cancelled.message)
+      }
       let prepared = await core.prepare(ownerID: ownerID, current: live)
       guard live(), consent.isGranted else { core.stop(ownerID: ownerID); return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
       switch prepared {
@@ -298,6 +304,11 @@ final class IOSPhoneRunner {
       case .failure(let failure): return .failure(failure.message)
       }
     } else {
+      inProcessActive = false
+      await inProcess.closeAndWait(ownerID: ownerID)
+      guard live(), consent.isGranted else {
+        return .failure(IOSPhoneSelfRunnerError.cancelled.message)
+      }
       let useSelfRunner = link.enabled && selfRunner.isConfigured
       endpoint = useSelfRunner ? nil : readEndpoint()
       if useSelfRunner {
