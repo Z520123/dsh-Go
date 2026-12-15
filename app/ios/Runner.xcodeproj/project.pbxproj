@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A7F0C0DE0000000000000104 /* IOSPhoneInProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C0DE0000000000000206 /* IOSPhoneInProcess.swift */; };
+		A7F0C0DE0000000000000105 /* PhoneRunnerSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000E00B /* PhoneRunnerSupport.m */; };
 		A7F0C0DE0000000000000101 /* InProcess.m in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C0DE0000000000000201 /* InProcess.m */; };
 		A7F0C0DE0000000000000102 /* RecoveredNative.m in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C0DE0000000000000205 /* RecoveredNative.m */; };
 		E4C7A1D9085B4F23A671C202 /* IOSBackgroundProtection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C7A1D9085B4F23A671C201 /* IOSBackgroundProtection.swift */; };
@@ -180,6 +182,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A7F0C0DE0000000000000206 /* IOSPhoneInProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPhoneInProcess.swift; sourceTree = "<group>"; };
 		A7F0C0DE0000000000000201 /* InProcess.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = InProcess.m; sourceTree = "<group>"; };
 		A7F0C0DE0000000000000202 /* InProcess.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = InProcess.h; sourceTree = "<group>"; };
 		A7F0C0DE0000000000000203 /* DuoDisplayMatch.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DuoDisplayMatch.h; sourceTree = "<group>"; };
@@ -496,6 +499,7 @@
 				D5480000000000000000B00E /* Runner.entitlements */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
+				A7F0C0DE0000000000000206 /* IOSPhoneInProcess.swift */,
 				A7F0C0DE0000000000000301 /* PhoneInProcess */,
 			);
 			path = Runner;
@@ -883,6 +887,8 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				A7F0C0DE0000000000000101 /* InProcess.m in Sources */,
 				A7F0C0DE0000000000000102 /* RecoveredNative.m in Sources */,
+				A7F0C0DE0000000000000104 /* IOSPhoneInProcess.swift in Sources */,
+				A7F0C0DE0000000000000105 /* PhoneRunnerSupport.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

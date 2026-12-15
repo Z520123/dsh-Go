@@ -148,7 +148,7 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
       begin(reply) { [weak self] id in
         guard let self else { return ["ok": false, "code": "ERR_PHONE_CANCELLED"] }
         let allowed = await self.ask(title: "启用 XCTest 增强？",
-          message: "需要另外安装并签名 PhoneRunner。它能提供元素树；部分应用可能要求重新登录或拒绝使用。默认仍是 CoreDevice，可在应用规则中选择。",
+          message: "iOS 18 及以上会在本 App 进程内启动 XCTest 会话，无需另装 PhoneRunner；旧系统仍需签名的 PhoneRunner。它能提供元素树；部分应用可能要求重新登录或拒绝使用。默认仍是 CoreDevice，可在应用规则中选择。",
           choices: [("enable", "启用增强"), ("cancel", "取消")])
         guard allowed == "enable", self.current(id), self.foreground else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
         self.invalidate(); self.defaults.set(true, forKey: "dsh.ios.phone.xctest.enabled")

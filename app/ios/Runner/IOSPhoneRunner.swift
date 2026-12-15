@@ -18,6 +18,7 @@ final class IOSPhoneRunner {
   private let actions: IOSPhoneActions
   private let session: URLSession
   private let selfRunner: IOSPhoneSelfRunner
+  private let inProcess = IOSPhoneInProcess.shared
   private let consent: IOSPhoneTaskConsent
   private let core = IOSPhoneCoreDevice.shared
   private let coreActions = IOSPhoneCoreActions()
@@ -33,6 +34,7 @@ final class IOSPhoneRunner {
   private var selfOwnerID = UUID().uuidString
   private var invocationID = UUID()
   private var lastEndpoint: Endpoint?
+  private var inProcessActive = false
   private var targetApplication: String?
 
   init(actions: IOSPhoneActions, selfRunner: IOSPhoneSelfRunner? = nil) {
@@ -75,6 +77,8 @@ final class IOSPhoneRunner {
     // callback can reenter. Never use an unowned stop for settings preflight.
     selfRunner.stop(ownerID: ownerID)
     core.stop(ownerID: ownerID)
+    inProcessActive = false
+    inProcess.close(ownerID: ownerID)
   }
 
   /// Only the already-authorized runner may return to this app; never launch a
@@ -96,6 +100,11 @@ final class IOSPhoneRunner {
       })
       guard launched, permitted(), self.selfOwnerID == ownerID, self.taskOwner == owner,
         let bundle = Bundle.main.bundleIdentifier else { return false }
+      return UIApplication.shared.applicationState == .active || IOSPhoneCoreActions.requestForeground(bundle)
+    }
+    if lastRoute == .xctest, inProcessActive {
+      guard permitted(), let bundle = Bundle.main.bundleIdentifier else { return false }
+      guard await inProcess.activateApp(bundle), permitted() else { return false }
       return UIApplication.shared.applicationState == .active || IOSPhoneCoreActions.requestForeground(bundle)
     }
     guard permitted(), let endpoint = lastEndpoint,
@@ -272,22 +281,41 @@ final class IOSPhoneRunner {
     guard live(), core.maySwitchBackend else {
       return .failure(core.isFaulted ? Self.coreStopUnconfirmed : "开发者连接尚未确认停止，不启动 XCTest。")
     }
-    let useSelfRunner = link.enabled && selfRunner.isConfigured
-    var endpoint = useSelfRunner ? nil : readEndpoint()
-    if useSelfRunner {
-      let prepared = await selfRunner.prepare(ownerID: ownerID, current: live)
+    var endpoint: Endpoint?
+    var useInProcess = false
+    if await inProcess.isAvailable() {
+      selfRunner.stop(ownerID: ownerID)
+      let stopDeadline = Date().addingTimeInterval(12)
+      while !selfRunner.mayUseMacFallback, live(), Date() < stopDeadline {
+        do { try await Task.sleep(nanoseconds: 50_000_000) }
+        catch { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+      }
+      guard live(), selfRunner.mayUseMacFallback else { return .failure(IOSPhoneSelfRunnerError.faulted.message) }
+      let prepared = await inProcess.prepare()
       guard live(), consent.isGranted, link.xctestEnabled else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
       switch prepared {
-      case .success(let ready): endpoint = ready
-      case .failure(let error):
-        // A terminal owner can already have launched a test process. Confirmed
-        // teardown is not proof that bootstrap was free of side effects.
-        return .failure(error.message + "\n不会在这次失败后自动转向 Mac 运行器；请核对运行器状态后由用户重新发起。")
+      case .success: useInProcess = true
+      case .failure(let failure): return .failure(failure.message)
+      }
+    } else {
+      let useSelfRunner = link.enabled && selfRunner.isConfigured
+      endpoint = useSelfRunner ? nil : readEndpoint()
+      if useSelfRunner {
+        let prepared = await selfRunner.prepare(ownerID: ownerID, current: live)
+        guard live(), consent.isGranted, link.xctestEnabled else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
+        switch prepared {
+        case .success(let ready): endpoint = ready
+        case .failure(let error):
+          // A terminal owner can already have launched a test process. Confirmed
+          // teardown is not proof that bootstrap was free of side effects.
+          return .failure(error.message + "\n不会在这次失败后自动转向 Mac 运行器；请核对运行器状态后由用户重新发起。")
+        }
       }
     }
-    guard let endpoint, live(), consent.isGranted else { return .failure(Self.missing) }
+    guard live(), consent.isGranted, useInProcess || endpoint != nil else { return .failure(Self.missing) }
     if lastRoute != .xctest { coreActions.invalidate(); lastXCTestScreen = nil }
     lastRoute = .xctest; lastEndpoint = endpoint
+    inProcessActive = useInProcess
     progress(.executing)
     if let returnTarget {
       guard live(), consent.isGranted else { return .failure(IOSPhoneSelfRunnerError.cancelled.message) }
@@ -369,7 +397,7 @@ final class IOSPhoneRunner {
     return endpoint
   }
 
-  private func call(_ endpoint: Endpoint, request: IOSPhoneRequest, current: @escaping () -> Bool,
+  private func call(_ endpoint: Endpoint?, request: IOSPhoneRequest, current: @escaping () -> Bool,
                     method: String? = nil, parameters: [String: Any]? = nil) async -> IOSPhoneOutcome {
     let operation = method ?? request.action.method ?? ""
     // Open/activate establish the target and can start from our foreground.
@@ -380,13 +408,12 @@ final class IOSPhoneRunner {
     let permitted = { !Task.isCancelled && current() && self.consent.isGranted
       && IOSPhoneLink.shared.xctestEnabled && UIApplication.shared.isProtectedDataAvailable
       && request.expiresAt > Date().timeIntervalSince1970 * 1000
-      && (endpoint.runId == nil || self.selfRunner.owns(endpoint))
+      && (self.inProcessActive || (endpoint.map { $0.runId == nil || self.selfRunner.owns($0) } ?? false))
       && (!needsTarget || UIApplication.shared.applicationState == .background) }
     guard permitted() else {
       return .failure(IOSPhoneSelfRunnerError.cancelled.message)
     }
-    guard let url = URL(string: "http://127.0.0.1:\(endpoint.port)/rpc"),
-      let controller = Bundle.main.bundleIdentifier, !controller.isEmpty,
+    guard let controller = Bundle.main.bundleIdentifier, !controller.isEmpty,
       let arguments = parameters ?? (try? JSONSerialization.jsonObject(with: Data((request.action.params ?? "{}").utf8)) as? [String: Any])
     else { return .failure("参数无效。") }
     // This envelope is native-owned; model parameters cannot select a backend,
@@ -397,9 +424,19 @@ final class IOSPhoneRunner {
     let denied = IOSPhoneLink.shared.appRoutes.filter { $0.value == "coredevice" }.map { $0.key }.sorted()
     var values: [String: Any] = ["method": operation, "params": arguments, "expiresAt": deadline,
       "controllerBundleID": controller, "xctestDeniedBundleIDs": denied]
-    if let runId = endpoint.runId { values["runId"] = runId }
+    if let runId = endpoint?.runId { values["runId"] = runId }
     guard let body = try? JSONSerialization.data(withJSONObject: values), body.count <= 192 * 1024 else {
       return .failure("手机调用上下文或应用规则超过大小边界，没有派发动作。")
+    }
+    if inProcessActive {
+      let result = await inProcess.call(method: operation, params: arguments, envelope: values)
+      guard permitted() else {
+        return .failure("动作结果抵达时原调用已失效；结果不明，请核对屏幕，不要自动重试。")
+      }
+      return finishCall(result, method: method)
+    }
+    guard let endpoint = endpoint, let url = URL(string: "http://127.0.0.1:\(endpoint.port)/rpc") else {
+      return .failure(Self.missing)
     }
     var http = URLRequest(url: url)
     http.httpMethod = "POST"
@@ -419,39 +456,49 @@ final class IOSPhoneRunner {
       guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         return .failure("手机操控返回了无效结果，请核对屏幕，不要自动重试。")
       }
-      guard (response as? HTTPURLResponse)?.statusCode == 200, result["ok"] as? Bool == true else {
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else {
         let message = result["error"] as? String ?? "手机操控没有完成这一步。"
         return .failure(message + "\n这一步不会自动重试。")
       }
-      if let app = result["appBundleID"] as? String, app != Bundle.main.bundleIdentifier,
-        PhoneRunnerAppCatalog.bundleID(for: app) == app {
-        targetApplication = app
-      }
-      var text = result["text"] as? String ?? ""
-      if method != "validate", let screen = result["screen"] as? String {
-        lastXCTestScreen = screen
-        text = "XCTest 增强观察（编号仅属于本后端）：\n" + text
-      }
-      if let warning = result["warning"] as? String { text += "\n（注意：\(warning)）" }
-      guard text.utf8.count <= IOSPhoneResultEnvelope.textBytes else {
-        lastXCTestScreen = nil
-        return .failure("运行器文字结果超过完整返回边界；本次动作可能已经发生，请核对手机，不要自动重试。")
-      }
-      let image: Data?
-      if let encoded = result["image"] as? String {
-        guard encoded.utf8.count <= 1200 * 1024, let decoded = Data(base64Encoded: encoded), !decoded.isEmpty,
-          decoded.count <= 880 * 1024 else {
-          lastXCTestScreen = nil
-          return .failure("运行器图片超过完整返回边界；没有截断图片，请重新观察。")
-        }
-        image = decoded
-      } else { image = nil }
-      return IOSPhoneOutcome(text: text, isError: false, image: image)
+      return finishCall(result, method: method)
     } catch let error as URLError where error.code == .cannotConnectToHost {
       return .failure(endpoint.runId == nil ? Self.missing : "端上 XCTest 运行器已经不可连接。请检查运行器，不要自动重复这一步。")
     } catch {
       return .failure("手机操控这一步的结果未知，请核对屏幕，不要自动重试。")
     }
+  }
+
+  private func finishCall(_ result: [String: Any], method: String?) -> IOSPhoneOutcome {
+    guard result["ok"] as? Bool == true else {
+      let message = result["error"] as? String ?? "手机操控没有完成这一步。"
+      return .failure(message + "\n这一步不会自动重试。")
+    }
+    if let app = result["appBundleID"] as? String, app != Bundle.main.bundleIdentifier,
+      PhoneRunnerAppCatalog.bundleID(for: app) == app {
+      targetApplication = app
+    }
+    var text = result["text"] as? String ?? ""
+    if method != "validate", let screen = result["screen"] as? String {
+      lastXCTestScreen = screen
+      text = "XCTest 增强观察（编号仅属于本后端）：\n" + text
+    }
+    if let warning = result["warning"] as? String { text += "\n（注意：\(warning)）" }
+    guard text.utf8.count <= IOSPhoneResultEnvelope.textBytes else {
+      lastXCTestScreen = nil
+      return .failure("运行器文字结果超过完整返回边界；本次动作可能已经发生，请核对手机，不要自动重试。")
+    }
+    let image: Data?
+    if let encoded = result["image"] as? String {
+      guard encoded.utf8.count <= 1200 * 1024, let decoded = Data(base64Encoded: encoded), !decoded.isEmpty,
+        decoded.count <= 880 * 1024 else {
+        lastXCTestScreen = nil
+        return .failure("运行器图片超过完整返回边界；没有截断图片，请重新观察。")
+      }
+      image = decoded
+    } else {
+      image = nil
+    }
+    return IOSPhoneOutcome(text: text, isError: false, image: image)
   }
 
   /// The user does something themselves, likely in another app, and comes back to say they did.
