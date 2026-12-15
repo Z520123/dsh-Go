@@ -43,6 +43,19 @@ Portions of the phone control feature are derived from Phase
 used under the MIT License with the author's permission.
 ```
 
+### Poki（AGPL-3.0，已修改）
+
+| 项 | 内容 |
+|---|---|
+| 项目 | Poki，https://github.com/JosssphZhou/poki （基于提交 `5d37f720f30e091bc5b706adba455b40791a378f`） |
+| 许可 | AGPL-3.0-only（与本项目相同） |
+| 版权 | Copyright (c) 2026 Joseph Zhou（周瑟夫）及贡献者 |
+| 用途 | iOS 手机操控：进程内 XCTest 会话、无障碍读取、截图、触摸与输入；从 Poki 的 `native/ios-app/Poki/Native/` 移植 |
+| 来源文件 | `native/ios-app/Poki/Native/` 下的 `InProcess.m`、`InProcess.h`、`DuoDisplayMatch.h`、`RecoveredNative.h`、`RecoveredNative.m` |
+| 本仓库文件 | `app/ios/Runner/PhoneInProcess/` 下的同名文件（仅加 SPDX 来源头与说明） |
+
+Poki 的小熊、应用图标和其他品牌美术素材不在上述代码许可范围内，本项目没有复制这些素材。
+
 ### go.chimneys.ai 首页（原 go.dshtui.com，作者交付使用）
 
 | 项 | 内容 |
