@@ -233,14 +233,19 @@ jobs:
 
       - name: Install the iSH build tools
         run: |
-          # Homebrew ships ld.lld in its own formula now, not with llvm.
-          brew install llvm lld
+          mkdir -p "$RUNNER_TEMP/llvm"
+          curl -fsSL -o "$RUNNER_TEMP/llvm.tar.xz" "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz"
+          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$RUNNER_TEMP/llvm"
+          rm -f "$RUNNER_TEMP/llvm.tar.xz"
+          LLVM_BIN="$(find "$RUNNER_TEMP/llvm" -type f -name clang -path '*/bin/clang' -print -quit | xargs dirname)"
+          test -n "$LLVM_BIN"
+          if [ ! -x "$LLVM_BIN/ld.lld" ] && [ -x "$LLVM_BIN/ld64.lld" ]; then ln -s ld64.lld "$LLVM_BIN/ld.lld"; fi
           python3 -m venv "$RUNNER_TEMP/ish-tools"
           "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
           echo "$RUNNER_TEMP/ish-tools/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
-          PATH="$(brew --prefix lld)/bin:$PATH" ld.lld --version
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          "$LLVM_BIN/clang" --version
+          "$LLVM_BIN/ld.lld" --version
 
       - name: Identify the pinned iSH build inputs
         id: ish-inputs
