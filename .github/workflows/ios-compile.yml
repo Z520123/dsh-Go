@@ -237,8 +237,15 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/llvm.tar.xz" "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz"
           tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$RUNNER_TEMP/llvm"
           rm -f "$RUNNER_TEMP/llvm.tar.xz"
-          LLVM_BIN="$(find "$RUNNER_TEMP/llvm" -type f -name clang -path '*/bin/clang' -print -quit | xargs dirname)"
-          test -n "$LLVM_BIN"
+          LLVM_CLANG="$(find "$RUNNER_TEMP/llvm" -name clang -path '*/bin/clang' -print -quit)"
+          if [ -z "$LLVM_CLANG" ]; then
+            echo "no clang found under $RUNNER_TEMP/llvm"
+            find "$RUNNER_TEMP/llvm" -maxdepth 5 -name 'clang*' -print | head -50
+            exit 1
+          fi
+          LLVM_BIN="$(dirname "$LLVM_CLANG")"
+          echo "LLVM_BIN=$LLVM_BIN"
+          ls -la "$LLVM_BIN" | grep -E 'clang|ld' || true
           if [ ! -x "$LLVM_BIN/ld.lld" ] && [ -x "$LLVM_BIN/ld64.lld" ]; then ln -s ld64.lld "$LLVM_BIN/ld.lld"; fi
           python3 -m venv "$RUNNER_TEMP/ish-tools"
           "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
