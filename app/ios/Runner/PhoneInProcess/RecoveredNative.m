@@ -358,7 +358,10 @@ static NSArray<NSString *> *SRSelectorsWith(Class cls, NSString *part) {
     for (NSString *path in paths) {
         if ([_loaded containsObject:path]) continue;
         if (!dlopen(path.UTF8String, RTLD_NOW | RTLD_GLOBAL)) {
-            return SRFail(error, @"developer_framework_unavailable");
+            const char *detail = dlerror();
+            NSString *why = detail ? [NSString stringWithUTF8String:detail] : @"dlopen failed";
+            NSString *message = [NSString stringWithFormat:@"developer_framework_unavailable: %@: %@", path, why];
+            return SRFail(error, message);
         }
         [_loaded addObject:path]; // Keep loaded for the lifetime of the process.
     }

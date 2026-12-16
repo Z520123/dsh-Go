@@ -319,7 +319,8 @@ final class IOSPhoneRunner {
         case .failure(let error):
           // A terminal owner can already have launched a test process. Confirmed
           // teardown is not proof that bootstrap was free of side effects.
-          return .failure(error.message + "\n不会在这次失败后自动转向 Mac 运行器；请核对运行器状态后由用户重新发起。")
+          let diagnostic = await inProcess.availabilityDiagnostic()
+          return .failure(error.message + "\n进程内 XCTest 不可用诊断：" + diagnostic + "\n不会在这次失败后自动转向 Mac 运行器；请核对运行器状态后由用户重新发起。")
         }
       }
     }

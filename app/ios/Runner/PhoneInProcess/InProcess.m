@@ -1173,6 +1173,12 @@ static NSInteger PKWorkspaceAppearanceOrder(NSArray<NSData *> *current, NSArray<
     return [_sessions loadDeveloperFrameworks:nil];
 }
 
+- (nullable NSString *)developerFrameworksFailure {
+    NSError *error = nil;
+    if ([_sessions loadDeveloperFrameworks:&error]) return nil;
+    return error.localizedDescription ?: @"developer_framework_unavailable";
+}
+
 - (PKWorkspace *)selectedWorkspace {
     @synchronized (self) { return _workspace; }
 }

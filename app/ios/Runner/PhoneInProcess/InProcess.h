@@ -87,6 +87,8 @@ FOUNDATION_EXPORT CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSAr
 + (instancetype)shared;
 /// Loads the developer frameworks only. Does not open a session or ask for the passcode.
 - (BOOL)developerFrameworksAvailable;
+/// Why developerFrameworksAvailable returned NO, or nil when they load.
+- (nullable NSString *)developerFrameworksFailure;
 + (BOOL)canUseDuoSplitView;
 /// The visible Poki scene on Duo: "left", "right", "fullscreen", or "split-unknown" until a split side is confirmed.
 - (nullable NSString *)duoPlacement;

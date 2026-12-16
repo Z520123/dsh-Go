@@ -71,6 +71,20 @@ final class IOSPhoneInProcess {
     #endif
   }
 
+  /// Returns the developer-framework check detail when in-process XCTest is unavailable.
+  func availabilityDiagnostic() async -> String {
+    await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
+      queue.async {
+        let native = PKInProcess.shared()
+        if native.developerFrameworksAvailable() {
+          continuation.resume(returning: "developer frameworks available")
+        } else {
+          continuation.resume(returning: "developer frameworks unavailable: \(native.developerFrameworksFailure() ?? "unknown")")
+        }
+      }
+    }
+  }
+
   func prepare() async -> Result<Void, PrepareFailure> {
     await withCheckedContinuation { (continuation: CheckedContinuation<Result<Void, PrepareFailure>, Never>) in
       queue.async {
